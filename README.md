@@ -8,6 +8,6 @@ Five original HTML5 browser games, each drawn in its own art style. Every game i
 | [Starforge Merge](starforge-merge/) | Idle merge | Old star-atlas engraving, navy and gold |
 | [Prism Blocks](prism-blocks/) | Block puzzle | Risograph print on cream paper |
 | [Kingdom Keep](kingdom-keep/) | Tower defense | Ink-and-parchment storybook map |
-| [Tidecaster](tidecaster/) | Fishing and collection | Flat vintage travel poster |
+| [Tidecaster](tidecaster/) | Fishing adventure: 5 grounds, 5 boats, 63 fish, storms, bounties | Flat vintage travel poster |
 
 Open `index.html` at the top for the launcher. Sound is made live with Web Audio, all art is drawn in code, and progress saves in the browser.
