@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#f1e8d6">
+<title>Pocket Arcade</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;background:#f1e8d6;color:#231c17;font-family:"Iowan Old Style","Palatino Linotype",Palatino,Georgia,serif;padding:28px 18px 48px}
+body:before{content:"";position:fixed;inset:0;pointer-events:none;opacity:.35;background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='160' height='160'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='2'/%3E%3CfeColorMatrix values='0 0 0 0 .3 0 0 0 0 .22 0 0 0 0 .15 0 0 0 .18 0'/%3E%3C/filter%3E%3Crect width='160' height='160' filter='url(%23n)'/%3E%3C/svg%3E")}
+header{max-width:1040px;margin:0 auto 30px;text-align:center;border-top:3px solid #231c17;border-bottom:1px solid #231c17;padding:16px 0 12px;position:relative}
+header:after{content:"";position:absolute;left:0;right:0;bottom:-5px;border-bottom:1px solid #231c17}
+h1{margin:0;font:900 clamp(38px,8vw,72px)/1 "Arial Black","Helvetica Neue",Impact,sans-serif;letter-spacing:-1px;text-transform:uppercase}
+.sub{margin:8px 0 0;font-style:italic;font-size:17px}
+.grid{max-width:1040px;margin:0 auto;display:grid;grid-template-columns:repeat(auto-fit,minmax(300px,1fr));gap:22px}
+a.card{display:flex;flex-direction:column;text-decoration:none;color:inherit;border:2px solid #231c17;box-shadow:6px 6px 0 #231c17;transition:transform .12s,box-shadow .12s;background:#fff8ea}
+a.card:hover,a.card:focus-visible{transform:translate(-2px,-2px);box-shadow:8px 8px 0 #231c17;outline:none}
+a.card:active{transform:translate(3px,3px);box-shadow:3px 3px 0 #231c17}
+.art{height:150px;border-bottom:2px solid #231c17;display:block}
+.art svg{display:block;width:100%;height:100%}
+.txt{padding:14px 16px 16px}
+.tag{font:700 11px/1 "Helvetica Neue",Arial,sans-serif;letter-spacing:1.6px;text-transform:uppercase;opacity:.7}
+h2{margin:6px 0 6px;font-size:26px;line-height:1.1}
+.txt p{margin:0;font-size:15.5px;line-height:1.4}
+/* each card wears its own game's look */
+.ns h2{font:700 20px/1.2 "Courier New",monospace;text-transform:uppercase;letter-spacing:2px}
+.sf h2{font-style:italic;letter-spacing:.5px}
+.pb h2{font:900 26px/1 "Arial Black",sans-serif;text-transform:uppercase}
+.kk h2{font-style:italic}
+.tc h2{font:700 24px/1 Futura,"Century Gothic","Avenir Next","Trebuchet MS",sans-serif;text-transform:uppercase;letter-spacing:3px}
+footer{max-width:1040px;margin:34px auto 0;text-align:center;font-size:14px;font-style:italic;opacity:.75}
+</style>
+</head>
+<body>
+<header>
+<h1>Pocket Arcade</h1>
+<p class="sub">Five original games, each drawn in its own style. Free to play on a phone or a computer.</p>
+</header>
+<main class="grid">
+
+<a class="card ns" href="neon-swarm/">
+<span class="art"><svg viewBox="0 0 64 30" preserveAspectRatio="xMidYMid slice" shape-rendering="crispEdges">
+<rect width="64" height="30" fill="#1b1230"/>
+<g fill="#2c1f4a"><rect x="0" y="6" width="64" height="1"/><rect x="0" y="14" width="64" height="1"/><rect x="0" y="22" width="64" height="1"/><rect x="10" y="0" width="1" height="30"/><rect x="26" y="0" width="1" height="30"/><rect x="42" y="0" width="1" height="30"/><rect x="58" y="0" width="1" height="30"/></g>
+<g fill="#48e0e8"><rect x="30" y="13" width="4" height="4"/><rect x="31" y="12" width="2" height="1"/></g>
+<g fill="#ffd75e"><rect x="36" y="14" width="2" height="1"/><rect x="41" y="14" width="2" height="1"/><rect x="24" y="15" width="2" height="1"/></g>
+<g fill="#e8364f"><rect x="47" y="12" width="3" height="3"/><rect x="52" y="17" width="3" height="3"/><rect x="14" y="9" width="3" height="3"/><rect x="18" y="20" width="3" height="3"/><rect x="48" y="4" width="3" height="3"/><rect x="8" y="16" width="3" height="3"/></g>
+<g fill="#a56bd6"><rect x="56" y="10" width="3" height="3"/><rect x="40" y="23" width="3" height="3"/><rect x="22" y="4" width="3" height="3"/></g>
+</svg></span>
+<span class="txt"><span class="tag">Survivor action</span><h2>Neon Swarm</h2><p>Last ten minutes against hundreds of foes while your weapons fire on their own. Chunky pixel art.</p></span>
+</a>
+
+<a class="card sf" href="starforge-merge/">
+<span class="art"><svg viewBox="0 0 300 150" preserveAspectRatio="xMidYMid slice">
+<rect width="300" height="150" fill="#14213d"/>
+<g stroke="#c9a54b" fill="none" stroke-width="1"><circle cx="150" cy="75" r="58"/><circle cx="150" cy="75" r="64" stroke-dasharray="2 4"/><path d="M150 5v140M80 75h140" opacity=".4"/></g>
+<g fill="#e9d9a6" opacity=".8"><circle cx="30" cy="22" r="1.4"/><circle cx="60" cy="110" r="1"/><circle cx="250" cy="30" r="1.4"/><circle cx="275" cy="120" r="1"/><circle cx="220" cy="100" r="1"/><circle cx="40" cy="70" r="1"/></g>
+<g stroke="#e9d9a6" stroke-width=".8" opacity=".6"><path d="M30 22L60 40L40 70M250 30L220 55L275 120"/></g>
+<g transform="translate(150 75)"><polygon points="0,-34 30,-17 30,17 0,34 -30,17 -30,-17" fill="#22335e" stroke="#c9a54b" stroke-width="2"/><polygon points="0,-20 17,0 0,20 -17,0" fill="#c9a54b"/><circle r="5" fill="#14213d"/></g>
+</svg></span>
+<span class="txt"><span class="tag">Idle merge</span><h2>Starforge Merge</h2><p>Merge star seals up 24 tiers, earn while you're away, and ascend for stardust. Drawn like an old star atlas.</p></span>
+</a>
+
+<a class="card pb" href="prism-blocks/">
+<span class="art"><svg viewBox="0 0 300 150" preserveAspectRatio="xMidYMid slice">
+<defs><pattern id="dots" width="6" height="6" patternUnits="userSpaceOnUse"><circle cx="3" cy="3" r="1.2" fill="#231c17" opacity=".25"/></pattern></defs>
+<rect width="300" height="150" fill="#f3ead6"/><rect width="300" height="150" fill="url(#dots)"/>
+<g stroke="#231c17" stroke-width="3">
+<rect x="70" y="35" width="26" height="26" fill="#ff6c5f"/><rect x="96" y="35" width="26" height="26" fill="#ff6c5f"/><rect x="96" y="61" width="26" height="26" fill="#ff6c5f"/>
+<rect x="140" y="61" width="26" height="26" fill="#2f6fb5"/><rect x="166" y="61" width="26" height="26" fill="#2f6fb5"/><rect x="192" y="61" width="26" height="26" fill="#2f6fb5"/>
+<rect x="140" y="87" width="26" height="26" fill="#ffc93c"/><rect x="192" y="35" width="26" height="26" fill="#00a88a"/><rect x="218" y="35" width="26" height="26" fill="#00a88a"/>
+</g></svg></span>
+<span class="txt"><span class="tag">Block puzzle</span><h2>Prism Blocks</h2><p>Fill rows and columns, chain combos and set off bombs for a perfect clear. Printed in bold risograph inks.</p></span>
+</a>
+
+<a class="card kk" href="kingdom-keep/">
+<span class="art"><svg viewBox="0 0 300 150" preserveAspectRatio="xMidYMid slice">
+<rect width="300" height="150" fill="#efe2c2"/>
+<ellipse cx="80" cy="110" rx="90" ry="30" fill="#a9b87d" opacity=".5"/><ellipse cx="240" cy="40" rx="80" ry="26" fill="#c9962f" opacity=".2"/>
+<path d="M-5 120C60 120 70 60 140 70S220 120 305 95" fill="none" stroke="#3a2a1c" stroke-width="16" stroke-linecap="round"/>
+<path d="M-5 120C60 120 70 60 140 70S220 120 305 95" fill="none" stroke="#d9c18e" stroke-width="12" stroke-linecap="round"/>
+<g stroke="#3a2a1c" stroke-width="2" fill="#cbbfa5"><rect x="200" y="22" width="50" height="38"/><rect x="194" y="14" width="14" height="46"/><rect x="242" y="14" width="14" height="46"/></g>
+<g fill="#8c3b2a" stroke="#3a2a1c" stroke-width="2"><path d="M192 14l9-12 9 12z"/><path d="M240 14l9-12 9 12z"/></g>
+<path d="M218 60v-12a7 7 0 0 1 14 0v12z" fill="#3a2a1c"/>
+<g stroke="#3a2a1c" stroke-width="2"><circle cx="40" cy="50" r="10" fill="#7f9a5a"/><path d="M40 60v8"/><circle cx="62" cy="38" r="8" fill="#7f9a5a"/><path d="M62 46v7"/></g>
+<g stroke="#3a2a1c" stroke-width="1.5" fill="none"><circle cx="150" cy="30" r="12"/><path d="M150 14v32M134 30h32"/></g>
+<rect x="4" y="4" width="292" height="142" fill="none" stroke="#3a2a1c" stroke-width="2"/>
+</svg></span>
+<span class="txt"><span class="tag">Tower defense</span><h2>Kingdom Keep</h2><p>Build and upgrade towers across three lands, call down meteors and earn stars. Inked like a storybook map.</p></span>
+</a>
+
+<a class="card tc" href="tidecaster/">
+<span class="art"><svg viewBox="0 0 300 150" preserveAspectRatio="xMidYMid slice">
+<rect width="300" height="20" fill="#8ecae6"/><rect y="20" width="300" height="16" fill="#cfe5d8"/><rect y="36" width="300" height="14" fill="#f7d9a8"/>
+<circle cx="230" cy="44" r="26" fill="#e76f51"/><g fill="#f7d9a8"><rect x="200" y="40" width="60" height="3"/><rect x="200" y="47" width="60" height="3"/></g>
+<rect y="56" width="300" height="94" fill="#2a9d8f"/><rect y="56" width="300" height="34" fill="#4fb0a2"/><rect y="118" width="300" height="32" fill="#1f7a72"/>
+<path d="M0 56q10-8 20 0t20 0 20 0 20 0 20 0 20 0 20 0 20 0 20 0 20 0 20 0 20 0 20 0 20 0 20 0" fill="#f4e9d0"/>
+<path d="M95 54h70l-10 12h-52z" fill="#e76f51" stroke="#1d3557" stroke-width="2"/><rect x="112" y="40" width="22" height="14" fill="#f4e9d0" stroke="#1d3557" stroke-width="2"/>
+<path d="M140 44l28-20" stroke="#1d3557" stroke-width="2"/><path d="M168 24v76" stroke="#f4e9d0" stroke-width="1"/>
+<g transform="translate(200 104)" stroke="#1d3557" stroke-width="2"><ellipse rx="20" ry="11" fill="#e9c46a"/><path d="M18 0l12-9v18z" fill="#e9c46a"/><path d="M-6 -10v20M4 -10v20" stroke="#e76f51" stroke-width="4"/><circle cx="-12" cy="-2" r="2" fill="#1d3557"/></g>
+<g transform="translate(70 120)" stroke="#1d3557" stroke-width="2"><ellipse rx="15" ry="8" fill="#a8dadc"/><path d="M13 0l9-7v14z" fill="#a8dadc"/><circle cx="-8" cy="-2" r="1.6" fill="#1d3557"/></g>
+</svg></span>
+<span class="txt"><span class="tag">Fishing</span><h2>Tidecaster</h2><p>Fish from sunny shallows to the deep dark and fill a 20-species fish book. Styled like a vintage travel poster.</p></span>
+</a>
+
+</main>
+<footer>Every game is one self-contained page. Sound is made live in the browser, and your progress saves on your own device.</footer>
+</body>
+</html>
