@@ -152,7 +152,7 @@ SFX.strain=()=>{tone(140,.35,'sawtooth',.05,.7);tone(210,.3,'square',.03,.8,.05)
 SFX.hook=p=>{tone(p?1320:880,.12,'triangle',.1,1.2);if(p)tone(1760,.18,'triangle',.08,1,.08)};
 SFX.bounty=()=>{[0,7,12,16].forEach((s,i)=>tone(392*Math.pow(2,s/12),.35,'square',.05,1,i*.09))};
 SFX.horn=()=>{tone(147,.9,'sawtooth',.05,1);tone(220,.9,'triangle',.05,1)};
-function vib(ms){try{if(navigator.vibrate)navigator.vibrate(ms)}catch(e){}}
+function vib(ms){if(window.PA&&PA.yt)return;try{if(navigator.vibrate)navigator.vibrate(ms)}catch(e){}}
 function setMute(m){S.muted=m;if(master)master.gain.value=m?0:.5;$('bSnd').textContent='Sound: '+(m?'off':'on');persist()}
 
 const NAV='#1d3557',CRM='#f4e9d0',FONTP='"Futura","Century Gothic","Avenir Next","Trebuchet MS",sans-serif';
@@ -530,7 +530,7 @@ function drawHUD(dt){
   const hy2=gy+gh*clamp(depthM/md,0,1);ctx.fillStyle='#e9c46a';ctx.beginPath();ctx.moveTo(gx-2,hy2);ctx.lineTo(gx-13,hy2-7);ctx.lineTo(gx-13,hy2+7);ctx.closePath();ctx.fill();ctx.stroke();ctx.font=PF(11,1);ctx.textAlign='right';outl(depthM+' M',gx-16,hy2,CRM,3)}
  if(S.up.sonar>=3&&hook.st==='down'){const far=fish.filter(f=>{if(SP[f.i][10]<3)return false;const x=SX(f.x),y=SY(f.y);return!(x>0&&x<VW&&y>0&&y<VH)}).sort((p,q)=>Math.hypot(p.x-hook.x,p.y-hook.y)-Math.hypot(q.x-hook.x,q.y-hook.y)).slice(0,2);for(const f of far){const x=SX(f.x),y=SY(f.y);const ex=clamp(x,24,VW-24),ey=clamp(y,110,VH-24),an=Math.atan2(y-ey,x-ex);ctx.save();ctx.translate(ex,ey);ctx.rotate(an);ctx.fillStyle=RCOL[SP[f.i][10]];ctx.strokeStyle=NAV;ctx.lineWidth=1.5;ctx.beginPath();ctx.moveTo(10,0);ctx.lineTo(-6,-7);ctx.lineTo(-6,7);ctx.closePath();ctx.fill();ctx.stroke();ctx.restore()}}
  const addB=(x,y,w,h,label,act,col,ic)=>{BTNS.push({x,y,w,h,act});panel(x,y,w,h,col||CRM);ctx.fillStyle=NAV;ctx.font=PF(small?11:13,1);ctx.textAlign='center';if(ic){if(label){ic(x+16,y+h/2);ctx.fillStyle=NAV;ctx.fillText(label,x+w/2+10,y+h/2+1)}else ic(x+w/2,y+h/2)}else ctx.fillText(label,x+w/2,y+h/2+1)};
- if(hook.st==='idle'){const L=[['SHOP',openShop,icoTag],['MAP',openMap,icoMap],['BOOK',openDex,icoBook],['JOBS',openJobs,icoJob],[S.muted?'MUTED':'SOUND',()=>{audioInit();setMute(!S.muted)},(x,y)=>icoSpk(x,y,S.muted)]];
+ if(hook.st==='idle'){const L=[['SHOP',openShop,icoTag],['MAP',openMap,icoMap],['BOOK',openDex,icoBook],['JOBS',openJobs,icoJob],[S.muted?'MUTED':'SOUND',()=>{audioInit();setMute(!S.muted)},(x,y)=>icoSpk(x,y,S.muted)]];if(window.PA&&PA.yt)L.pop();
   if(small){L.forEach((b,k)=>addB(VW-52,10+k*46,42,40,'',b[1],null,b[2]))}else L.forEach((b,k)=>addB(VW-118,10+k*46,106,38,b[0],b[1],null,b[2]));
   if(S.boat>0&&!small){ctx.font=PF(9,1);ctx.textAlign='right';outl('M · MAP   J · JOBS',VW-14,10+5*46+8,CRM,3)}}
  if(hook.st==='down')addB(VW/2-70,VH-74,140,50,'REEL UP',reelUp,'#e9c46a',icoUp);

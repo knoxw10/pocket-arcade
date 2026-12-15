@@ -1,0 +1,1929 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script src="https://www.youtube.com/game_api/v1"></script>
+<script>
+// Pocket Arcade bridge to the YouTube Playables SDK. Loaded right after the SDK and before game code.
+(function(){
+ 'use strict';
+ const sdk=typeof ytgame!=='undefined'?ytgame:null,yt=!!(sdk&&sdk.IN_PLAYABLES_ENV);
+ const T=window.setTimeout.bind(window),RAF=window.requestAnimationFrame.bind(window);
+ const PA=window.PA={yt,paused:false,hidden:false,audio:true,ctxs:[],ready:false};
+ if(yt)document.documentElement.classList.add('pa-yt');
+ // ---- storage: one cloud save blob holds every key the game writes
+ let data={},canSave=false,dirty=false,saving=false,lastSave=0,timer=0;
+ PA.store={getItem:k=>Object.prototype.hasOwnProperty.call(data,k)?data[k]:null,
+  setItem:(k,v)=>{data[k]=String(v);dirty=true;schedule()},removeItem:k=>{delete data[k];dirty=true;schedule()}};
+ function schedule(){if(!canSave||timer)return;const wait=Math.max(800,4000-(Date.now()-lastSave));timer=T(()=>{timer=0;flush()},wait)}
+ function flush(){if(!canSave||!dirty)return Promise.resolve();if(saving){dirty=true;return Promise.resolve()}dirty=false;saving=true;lastSave=Date.now();
+  return sdk.game.saveData(JSON.stringify({v:1,d:data})).catch(()=>{dirty=true}).then(()=>{saving=false;if(dirty)schedule()})}
+ PA.flush=flush;
+ // ---- audio: every AudioContext the game makes goes through a gain we control
+ const RealAC=window.AudioContext||window.webkitAudioContext;
+ if(yt&&RealAC){const Wrapped=function(o){const c=o?new RealAC(o):new RealAC(),g=c.createGain();g.gain.value=PA.audio?1:0;g.connect(c.destination);
+   Object.defineProperty(c,'destination',{get:()=>g});PA.ctxs.push({c,g});return c};window.AudioContext=Wrapped;window.webkitAudioContext=Wrapped}
+ function setAudio(on){PA.audio=!!on;for(const a of PA.ctxs){try{a.g.gain.value=PA.audio?1:0}catch(e){}}}
+ // ---- pause: hold frames, timers and input until resume
+ const heldFrames=[],heldTimers=[],visHandlers=[];
+ PA.onVis=(fn)=>{visHandlers.push(fn)};
+ if(yt){
+  window.requestAnimationFrame=cb=>{if(PA.paused){heldFrames.push(cb);return 0}return RAF(t=>{if(PA.paused)heldFrames.push(cb);else cb(t)})};
+  window.setTimeout=(fn,ms,...a)=>T(function run(){if(PA.paused)heldTimers.push(run);else if(typeof fn==='function')fn(...a)},ms);
+  const block=e=>{if(PA.paused)e.stopImmediatePropagation()};
+  for(const t of['pointerdown','pointermove','pointerup','mousedown','mousemove','mouseup','touchstart','touchmove','touchend','click','keydown','keyup','wheel'])window.addEventListener(t,block,true);
+ }
+ function pause(){if(PA.paused)return;PA.hidden=true;for(const f of visHandlers){try{f()}catch(e){}}PA.paused=true;
+  for(const a of PA.ctxs){try{if(a.c.state==='running')a.c.suspend()}catch(e){}}dirty=dirty||!!Object.keys(data).length;flush()}
+ function resume(){if(!PA.paused)return;PA.paused=false;PA.hidden=false;
+  heldFrames.splice(0).forEach(cb=>RAF(cb));heldTimers.splice(0).forEach(fn=>T(fn,0));for(const f of visHandlers){try{f()}catch(e){}}}
+ // ---- boot: splash, cloud load, start the game, then tell YouTube it is ready
+ PA.boot=function(start){
+  const splash=document.getElementById('pa-load');
+  const go=()=>{try{start()}finally{RAF(()=>RAF(()=>{if(splash)splash.remove();PA.ready=true;if(yt){try{sdk.game.gameReady()}catch(e){}}}))}};
+  if(!yt){go();return}
+  try{sdk.game.firstFrameReady()}catch(e){}
+  try{setAudio(sdk.system.isAudioEnabled());sdk.system.onAudioEnabledChange(setAudio);sdk.system.onPause(pause);sdk.system.onResume(resume)}catch(e){}
+  const load=n=>sdk.game.loadData().then(s=>{if(s){try{const o=JSON.parse(s);if(o&&o.d&&typeof o.d==='object')data=o.d}catch(e){}}canSave=true},
+   err=>n>0?new Promise(r=>T(r,600)).then(()=>load(n-1)):null);
+  load(2).then(go,go);
+ };
+})();
+</script>
+<style>#pa-load{position:fixed;inset:0;z-index:2147483647;background:#4d7a40;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font:700 22px system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:2px;text-transform:uppercase}#pa-load i{width:34px;height:34px;border:4px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:pa-spin .8s linear infinite}#pa-load small{font-size:13px;opacity:.75;letter-spacing:3px}@keyframes pa-spin{to{transform:rotate(360deg)}}.pa-yt #bSnd,.pa-yt #bSound,.pa-yt #bSound2{display:none!important}</style>
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<meta name="theme-color" content="#4d7a40">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Paper Fairways</title>
+<meta name="claude:search" content="Paper Fairways is a top-down golf game drawn like a cut-paper diorama. Players aim, pick clubs and spin, and time a three-tap swing meter across 18 holes on meadow, seaside and canyon courses with wind, slopes, bunkers and water. Stars earned per hole open new courses and collectible golf balls. A mini golf tour, arcade golf or pitch and putt style sports game.">
+<style>
+html,body{margin:0;height:100%;background:#4d7a40;overflow:hidden;overscroll-behavior:none}
+canvas{display:block;touch-action:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent;outline:none}
+</style>
+</head>
+<body>
+<div id="pa-load"><b>Paper Fairways</b><i></i><small>Loading</small></div>
+<canvas id="game" tabindex="0" aria-label="Paper Fairways, a golf game"></canvas>
+<script>PA.boot(function(){
+"use strict";
+'use strict';
+/* ===== Paper Fairways: core helpers ===== */
+const TAU = Math.PI * 2;
+const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
+const lerp = (a, b, t) => a + (b - a) * t;
+const hyp = Math.hypot;
+const ease = t => t < .5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) / 2;
+function rng(seed) { let s = (seed >>> 0) || 1; return () => { s ^= s << 13; s >>>= 0; s ^= s >>> 17; s ^= s << 5; s >>>= 0; return s / 4294967296; }; }
+function hashStr(str) { let h = 2166136261; for (let i = 0; i < str.length; i++) { h ^= str.charCodeAt(i); h = Math.imul(h, 16777619); } return h >>> 0; }
+function hexRgb(h) { h = h.replace('#', ''); return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)]; }
+function rgbHex(r, g, b) { return '#' + [r, g, b].map(v => clamp(Math.round(v), 0, 255).toString(16).padStart(2, '0')).join(''); }
+function shade(h, amt) { const [r, g, b] = hexRgb(h); return amt >= 0 ? rgbHex(r + (255 - r) * amt, g + (255 - g) * amt, b + (255 - b) * amt) : rgbHex(r * (1 + amt), g * (1 + amt), b * (1 + amt)); }
+function mix(a, b, t) { const A = hexRgb(a), B = hexRgb(b); return rgbHex(lerp(A[0], B[0], t), lerp(A[1], B[1], t), lerp(A[2], B[2], t)); }
+function rgba(h, a) { const [r, g, b] = hexRgb(h); return `rgba(${r},${g},${b},${a})`; }
+
+/* ---------- surfaces ---------- */
+const S = { OOB: 0, ROUGH: 1, FAIR: 2, GREEN: 3, FRINGE: 4, SAND: 5, WATER: 6, TEE: 7, WASTE: 8 };
+const SURF = [
+  { n: 'Out of bounds' },
+  { n: 'Rough', rest: .22, keep: .5, mu: 6.5, lie: .86, spread: 1.35, spin: .45 },
+  { n: 'Fairway', rest: .28, keep: .64, mu: 2.6, lie: 1, spread: 1, spin: 1 },
+  { n: 'Green', rest: .2, keep: .55, mu: 1.25, lie: 1, spread: 1, spin: 1 },
+  { n: 'Fringe', rest: .24, keep: .6, mu: 2.1, lie: .98, spread: 1, spin: .9 },
+  { n: 'Bunker', rest: .04, keep: .12, mu: 16, lie: .62, spread: 1.6, spin: .6 },
+  { n: 'Water' },
+  { n: 'Tee box', rest: .28, keep: .64, mu: 2.6, lie: 1, spread: .9, spin: 1 },
+  { n: 'Waste area', rest: .14, keep: .42, mu: 7.5, lie: .8, spread: 1.4, spin: .5 },
+];
+
+/* ---------- clubs (yards, degrees) ---------- */
+const CLUBS = [
+  { id: 'dr', name: 'Driver', short: 'DR', carry: 245, loft: 19, back: .22, miss: 6.5, spd: 1.05, curve: 1 },
+  { id: '3w', name: '3 Wood', short: '3W', carry: 220, loft: 21, back: .3, miss: 6, spd: 1.0, curve: .95 },
+  { id: '5i', name: '5 Iron', short: '5i', carry: 185, loft: 25, back: .45, miss: 5, spd: .95, curve: .8 },
+  { id: '7i', name: '7 Iron', short: '7i', carry: 158, loft: 31, back: .55, miss: 4.5, spd: .92, curve: .7 },
+  { id: '9i', name: '9 Iron', short: '9i', carry: 132, loft: 38, back: .66, miss: 4, spd: .9, curve: .6 },
+  { id: 'pw', name: 'Pitch Wedge', short: 'PW', carry: 106, loft: 46, back: .76, miss: 3.6, spd: .88, curve: .5 },
+  { id: 'sw', name: 'Sand Wedge', short: 'SW', carry: 78, loft: 56, back: .86, miss: 3.2, spd: .85, curve: .4, sand: true },
+  { id: 'pt', name: 'Putter', short: 'PT', putt: true, spd: .7, miss: 2.2 },
+];
+const PUTTER = CLUBS.length - 1;
+function lieMult(club, surf) {
+  const s = SURF[surf] || SURF[1];
+  if (club.putt) return 1;
+  if (surf === S.SAND && club.sand) return .86;
+  if (surf === S.TEE && club.id !== 'dr') return 1;
+  if (club.id === 'dr' && surf !== S.TEE) return Math.min(s.lie, .9);
+  return s.lie;
+}
+
+/* ---------- geometry ---------- */
+function blobPoly(cx, cy, rx, ry, rot = 0, wob = .08, seed = 1, n = 64) {
+  const R = rng(seed), p0 = R() * TAU, p1 = R() * TAU, p2 = R() * TAU, pts = [];
+  const c = Math.cos(rot), s = Math.sin(rot);
+  for (let i = 0; i < n; i++) {
+    const a = i / n * TAU, m = 1 + wob * (.55 * Math.sin(2 * a + p0) + .3 * Math.sin(3 * a + p1) + .15 * Math.sin(5 * a + p2));
+    const px = Math.cos(a) * rx * m, py = Math.sin(a) * ry * m;
+    pts.push([cx + px * c - py * s, cy + px * s + py * c]);
+  }
+  return pts;
+}
+function catmull(P, step = 3) {
+  if (P.length < 2) return P.slice();
+  const out = [], pts = [P[0], ...P, P[P.length - 1]];
+  for (let i = 1; i < pts.length - 2; i++) {
+    const p0 = pts[i - 1], p1 = pts[i], p2 = pts[i + 1], p3 = pts[i + 2];
+    const n = Math.max(2, Math.ceil(hyp(p2[0] - p1[0], p2[1] - p1[1]) / step));
+    for (let k = 0; k < n; k++) {
+      const t = k / n, t2 = t * t, t3 = t2 * t;
+      const f = (a, b, c2, d) => .5 * ((2 * b) + (-a + c2) * t + (2 * a - 5 * b + 4 * c2 - d) * t2 + (-a + 3 * b - 3 * c2 + d) * t3);
+      out.push([f(p0[0], p1[0], p2[0], p3[0]), f(p0[1], p1[1], p2[1], p3[1]), i - 1 + t]);
+    }
+  }
+  const L = P[P.length - 1]; out.push([L[0], L[1], P.length - 1]);
+  return out;
+}
+function ribbonPoly(path, widths, seed = 1) {
+  const R = rng(seed), ph = R() * TAU, ph2 = R() * TAU;
+  const d = catmull(path, 3), L = [], Rt = [];
+  let dist = 0;
+  for (let i = 0; i < d.length; i++) {
+    const a = d[Math.max(0, i - 1)], b = d[Math.min(d.length - 1, i + 1)];
+    if (i) dist += hyp(d[i][0] - d[i - 1][0], d[i][1] - d[i - 1][1]);
+    let tx = b[0] - a[0], ty = b[1] - a[1]; const tl = hyp(tx, ty) || 1; tx /= tl; ty /= tl;
+    const u = d[i][2], k = Math.min(widths.length - 2, Math.floor(u)), f = u - k;
+    let w = lerp(widths[k], widths[Math.min(widths.length - 1, k + 1)], f) / 2;
+    w *= 1 + .07 * Math.sin(dist * .045 + ph) + .04 * Math.sin(dist * .11 + ph2);
+    L.push([d[i][0] - ty * w, d[i][1] + tx * w, w, tx, ty]);
+    Rt.push([d[i][0] + ty * w, d[i][1] - tx * w]);
+  }
+  const out = [];
+  // start cap
+  const s0 = d[0], l0 = L[0], wS = l0[2];
+  for (let k = 0; k <= 10; k++) { const a = Math.PI / 2 + k / 10 * Math.PI; const tx = l0[3], ty = l0[4]; const ca = Math.cos(a), sa = Math.sin(a); out.push([s0[0] + (tx * ca - ty * sa) * wS, s0[1] + (ty * ca + tx * sa) * wS]); }
+  for (let i = 0; i < Rt.length; i++) out.push(Rt[i]);
+  const e = d[d.length - 1], le = L[L.length - 1], wE = le[2];
+  for (let k = 0; k <= 10; k++) { const a = -Math.PI / 2 + k / 10 * Math.PI; const tx = le[3], ty = le[4]; const ca = Math.cos(a), sa = Math.sin(a); out.push([e[0] + (tx * ca - ty * sa) * wE, e[1] + (ty * ca + tx * sa) * wE]); }
+  for (let i = L.length - 1; i >= 0; i--) out.push([L[i][0], L[i][1]]);
+  return out;
+}
+function shapePoly(b, seed) { return b.path ? ribbonPoly(b.path, b.w, seed) : blobPoly(b.x, b.y, b.rx, b.ry ?? b.rx, b.rot || 0, b.wob ?? .12, seed); }
+function pointInPoly(P, x, y) {
+  let c = false;
+  for (let i = 0, j = P.length - 1; i < P.length; j = i++) {
+    const a = P[i], b = P[j];
+    if ((a[1] > y) !== (b[1] > y) && x < (b[0] - a[0]) * (y - a[1]) / (b[1] - a[1]) + a[0]) c = !c;
+  }
+  return c;
+}
+function bbox(P) { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const p of P) { if (p[0] < x0) x0 = p[0]; if (p[0] > x1) x1 = p[0]; if (p[1] < y0) y0 = p[1]; if (p[1] > y1) y1 = p[1]; } return { x0, y0, x1, y1 }; }
+function fillPoly(H, P, val) {
+  const b = bbox(P), CS = H.CS, gw = H.gw, gh = H.gh;
+  const j0 = Math.max(0, Math.floor((b.y0 - H.b.y0) * CS)), j1 = Math.min(gh - 1, Math.ceil((b.y1 - H.b.y0) * CS));
+  const xs = [];
+  for (let j = j0; j <= j1; j++) {
+    const y = H.b.y0 + (j + .5) / CS; xs.length = 0;
+    for (let i = 0, k = P.length - 1; i < P.length; k = i++) {
+      const a = P[i], c = P[k];
+      if ((a[1] > y) !== (c[1] > y)) xs.push(a[0] + (y - a[1]) * (c[0] - a[0]) / (c[1] - a[1]));
+    }
+    xs.sort((p, q) => p - q);
+    for (let n = 0; n + 1 < xs.length; n += 2) {
+      const i0 = Math.max(0, Math.ceil((xs[n] - H.b.x0) * CS - .5)), i1 = Math.min(gw - 1, Math.floor((xs[n + 1] - H.b.x0) * CS - .5));
+      for (let i = i0; i <= i1; i++) H.grid[j * gw + i] = val;
+    }
+  }
+}
+function polyPath(ctx, P) { ctx.moveTo(P[0][0], P[0][1]); for (let i = 1; i < P.length; i++) ctx.lineTo(P[i][0], P[i][1]); ctx.closePath(); }
+
+/* ===== themes and courses (all original designs) ===== */
+const THEMES = {
+  meadow: {
+    bg: '#4d7a40', bgKind: 'hedge', rough: '#79a853', fleck: ['#f6d55c', '#f3a0b4', '#fdf6e3'], fair: ['#abd170', '#9ec666'],
+    green: ['#c6e68a', '#b8db7d'], fringe: '#a3cd6d', sand: '#f2e1b3', water: '#5db6b2', waterLine: '#b5e6da', waste: '#d6c08d',
+    tee: '#b6da7b', tree: [['#2e6a3b', '#3f8749', '#62a85a']], treeKind: 'oak', wind: [0, 6], ambient: 'birds', waterKind: 'pond',
+    flag: '#e4573f', paper: '#f4ecd8', ink: '#2b2a22', accent: '#e4573f', sky: ['#bfe3e0', '#f6e7c4']
+  },
+  coast: {
+    bg: '#3f86a0', bgKind: 'sea', rough: '#9dae6d', fleck: ['#e9e3c4', '#d8cfa0', '#7f9a62'], fair: ['#bad281', '#aec777'],
+    green: ['#cfe698', '#c2da8a'], fringe: '#b5cd7e', sand: '#f0deaf', water: '#3f8ea7', waterLine: '#a9dbe5', waste: '#d9cfa3',
+    tee: '#c2d88a', tree: [['#24524a', '#346c5f', '#4f8b77']], treeKind: 'pine', wind: [6, 15], ambient: 'gulls', waterKind: 'sea',
+    flag: '#f0a830', paper: '#eef0e6', ink: '#1f2f36', accent: '#2f7f9a', sky: ['#a9d5e6', '#eef0e6']
+  },
+  canyon: {
+    bg: '#9b4d34', bgKind: 'canyon', rough: '#c79b5f', fleck: ['#e8c88d', '#a56a3e', '#f1dcb0'], fair: ['#aab45d', '#a0a955'],
+    green: ['#c4cc6f', '#b8c063'], fringe: '#b1b963', sand: '#f1d8a3', water: '#4a2b26', waterLine: '#7a4a3a', waste: '#e2c088',
+    tee: '#b9c167', tree: [['#9e3c1d', '#cf602a', '#ee9a45'], ['#8a5a1f', '#c9922f', '#efc35a']], treeKind: 'autumn', wind: [3, 12], ambient: 'crickets', waterKind: 'ravine', pond: '#4f9fa0', pondLine: '#a6dcd2',
+    flag: '#2f6bb3', paper: '#f5e6cf', ink: '#2e1d17', accent: '#c4552d', sky: ['#f3c38f', '#f5e6cf']
+  }
+};
+
+const COURSES = [
+  { id: 'meadow', name: 'Meadow Downs', blurb: 'Soft spring fairways, duck ponds and hedgerows. A kind place to learn.', need: 0, holes: [
+    { name: 'First Light', par: 4, tee: [0, 0], pin: [6, 338],
+      fair: [{ path: [[0, 22], [0, 120], [4, 230], [6, 302]], w: [26, 34, 32, 26] }],
+      green: { x: 6, y: 340, rx: 15, ry: 13 },
+      bunkers: [{ x: -17, y: 330, rx: 6, ry: 9, rot: .3 }, { x: 27, y: 349, rx: 7, ry: 5 }, { x: -24, y: 214, rx: 9, ry: 6 }],
+      trees: [{ x: -50, y: 80, n: 5, sp: 20 }, { x: -50, y: 190, n: 5, sp: 22 }, { x: 54, y: 130, n: 6, sp: 22 }, { x: 52, y: 262, n: 5, sp: 20 }, { x: -42, y: 382, n: 6, sp: 24 }, { x: 44, y: 388, n: 5, sp: 20 }],
+      tilt: [.008, -.012], aim: [[0, 240]] },
+    { name: 'Duck Pond', par: 3, tee: [0, 0], pin: [-4, 152],
+      fair: [{ path: [[1, 120], [-3, 134]], w: [18, 22] }],
+      green: { x: -4, y: 153, rx: 13, ry: 11, rot: .2 },
+      water: [{ x: 2, y: 82, rx: 34, ry: 22, wob: .16 }],
+      bunkers: [{ x: -20, y: 160, rx: 5, ry: 7 }, { x: 13, y: 168, rx: 6, ry: 4 }],
+      trees: [{ x: -48, y: 62, n: 4, sp: 16 }, { x: 48, y: 120, n: 5, sp: 18 }, { x: -8, y: 198, n: 6, sp: 26 }],
+      tilt: [-.01, .012], aim: [] },
+    { name: 'Hedgerow Bend', par: 4, tee: [0, 0], pin: [150, 300],
+      fair: [{ path: [[0, 22], [2, 150], [20, 225], [80, 275], [128, 292]], w: [26, 32, 30, 30, 26] }],
+      green: { x: 152, y: 301, rx: 14, ry: 16, rot: .4 },
+      bunkers: [{ x: -13, y: 244, rx: 10, ry: 7, rot: .6 }, { x: 137, y: 284, rx: 6, ry: 8 }, { x: 169, y: 314, rx: 7, ry: 5 }],
+      trees: [{ x: 58, y: 188, n: 9, sp: 30 }, { x: -42, y: 232, n: 6, sp: 26 }, { x: 40, y: 334, n: 6, sp: 24 }, { x: -46, y: 92, n: 5, sp: 20 }, { x: 46, y: 80, n: 4, sp: 18 }, { x: 196, y: 300, n: 5, sp: 18 }],
+      tilt: [-.012, -.008], aim: [[8, 215]] },
+    { name: 'Long Meadow', par: 5, tee: [0, 0], pin: [18, 505],
+      fair: [{ path: [[0, 22], [-10, 150], [-4, 250], [20, 330], [30, 420], [22, 470]], w: [26, 34, 30, 26, 30, 24] }],
+      green: { x: 18, y: 506, rx: 13, ry: 15, rot: -.2 },
+      water: [{ path: [[-95, 302], [-30, 286], [20, 300], [95, 283]], w: [7, 8, 8, 7] }],
+      bunkers: [{ x: 23, y: 224, rx: 9, ry: 6 }, { x: 2, y: 498, rx: 5, ry: 8 }, { x: 34, y: 516, rx: 6, ry: 6 }],
+      trees: [{ x: -56, y: 100, n: 6, sp: 22 }, { x: 46, y: 160, n: 5, sp: 22 }, { x: -52, y: 392, n: 6, sp: 24 }, { x: 72, y: 402, n: 5, sp: 20 }, { x: 12, y: 552, n: 7, sp: 28 }],
+      hills: [{ x: 0, y: 200, r: 30, a: 1.4 }], tilt: [.006, .014], aim: [[-8, 240], [26, 400]] },
+    { name: 'Bramble Knoll', par: 3, tee: [0, 0], pin: [10, 172],
+      fair: [{ path: [[3, 122], [8, 152]], w: [16, 20] }],
+      green: { x: 10, y: 172, rx: 15, ry: 12, rot: -.3 },
+      bunkers: [{ x: -8, y: 166, rx: 5, ry: 8 }, { x: 29, y: 178, rx: 5, ry: 7 }, { x: 12, y: 155, rx: 10, ry: 3.6 }, { x: 4, y: 189, rx: 9, ry: 4 }],
+      trees: [{ x: -42, y: 120, n: 6, sp: 22 }, { x: 56, y: 100, n: 6, sp: 22 }, { x: 10, y: 218, n: 7, sp: 26 }],
+      tilt: [.015, .01], hills: [{ x: 4, y: 176, r: 6, a: .25 }], aim: [] },
+    { name: 'Homeward', par: 4, tee: [0, 0], pin: [-95, 402],
+      fair: [{ path: [[0, 22], [0, 170], [-15, 250], [-60, 330], [-80, 375]], w: [26, 32, 30, 28, 22] }],
+      green: { x: -95, y: 402, rx: 15, ry: 12, rot: .5 },
+      water: [{ x: -128, y: 366, rx: 21, ry: 30, rot: .3 }],
+      bunkers: [{ x: -72, y: 412, rx: 6, ry: 7 }, { x: 24, y: 222, rx: 8, ry: 10 }],
+      trees: [{ x: -62, y: 200, n: 8, sp: 28 }, { x: 42, y: 300, n: 6, sp: 24 }, { x: -30, y: 424, n: 5, sp: 20 }, { x: -112, y: 444, n: 5, sp: 20 }, { x: 46, y: 90, n: 4, sp: 18 }],
+      tilt: [.01, -.012], aim: [[0, 225]] },
+  ] },
+  { id: 'coast', name: 'Saltmarsh Links', blurb: 'Pot bunkers, dune grass and a sea breeze that never stops.', need: 8, holes: [
+    { name: 'Gull Point', par: 4, tee: [0, 0], pin: [6, 366],
+      fair: [{ path: [[0, 22], [6, 140], [12, 260], [8, 332]], w: [28, 34, 30, 26] }],
+      green: { x: 6, y: 367, rx: 16, ry: 13 },
+      bunkers: [{ x: -15, y: 252, rx: 5 }, { x: 29, y: 182, rx: 5 }, { x: -13, y: 358, rx: 4.5 }, { x: 25, y: 374, rx: 4.5 }],
+      water: [{ path: [[100, -40], [92, 150], [104, 300], [96, 460]], w: [56, 64, 60, 56], kind: 'sea' }],
+      trees: [{ x: -54, y: 120, n: 6, sp: 26, k: 'pine' }, { x: -50, y: 300, n: 6, sp: 26, k: 'pine' }, { x: 52, y: 300, n: 7, sp: 14, k: 'tuft' }, { x: 50, y: 90, n: 6, sp: 14, k: 'tuft' }],
+      tilt: [-.012, .008], aim: [[10, 245]] },
+    { name: 'Tidepool', par: 3, tee: [0, 0], pin: [-6, 166],
+      fair: [{ path: [[10, 130], [4, 148]], w: [16, 16] }],
+      green: { x: -6, y: 166, rx: 13, ry: 12 },
+      water: [{ x: -20, y: 105, rx: 42, ry: 24, wob: .2 }, { x: -42, y: 172, rx: 17, ry: 20 }],
+      bunkers: [{ x: 12, y: 177, rx: 5 }, { x: 9, y: 152, rx: 4 }],
+      trees: [{ x: 44, y: 70, n: 7, sp: 16, k: 'tuft' }, { x: 30, y: 200, n: 6, sp: 20, k: 'pine' }, { x: -60, y: 40, n: 6, sp: 18, k: 'tuft' }],
+      tilt: [-.012, -.008], aim: [] },
+    { name: 'Lighthouse Run', par: 5, tee: [0, 0], pin: [18, 512],
+      fair: [{ path: [[0, 22], [10, 160], [30, 280], [35, 380], [22, 472]], w: [26, 32, 30, 30, 24] }],
+      green: { x: 18, y: 513, rx: 14, ry: 15 },
+      water: [{ path: [[-104, -40], [-86, 200], [-76, 350], [-66, 570]], w: [70, 70, 70, 80], kind: 'sea' }],
+      bunkers: [{ x: 43, y: 250, rx: 5 }, { x: 18, y: 300, rx: 5 }, { x: 50, y: 332, rx: 5 }, { x: 1, y: 506, rx: 4.5 }, { x: 35, y: 500, rx: 4.5 }],
+      trees: [{ x: 78, y: 150, n: 6, sp: 28, k: 'pine' }, { x: 82, y: 400, n: 6, sp: 28, k: 'pine' }, { x: -28, y: 250, n: 7, sp: 18, k: 'tuft' }, { x: -20, y: 430, n: 6, sp: 16, k: 'tuft' }],
+      tilt: [.01, .012], hills: [{ x: 30, y: 360, r: 26, a: 1.2 }], aim: [[14, 250], [34, 400]] },
+    { name: 'Pot Luck', par: 4, tee: [0, 0], pin: [-4, 334],
+      fair: [{ path: [[0, 22], [0, 150], [-6, 260], [-4, 302]], w: [24, 30, 28, 22] }],
+      green: { x: -4, y: 335, rx: 12, ry: 12 },
+      bunkers: [{ x: -10, y: 180, rx: 4.5 }, { x: 12, y: 200, rx: 4.5 }, { x: 6, y: 216, rx: 4 }, { x: 14, y: 244, rx: 4.5 }, { x: -17, y: 252, rx: 4.5 }, { x: 7, y: 272, rx: 4 }, { x: -13, y: 320, rx: 4 }, { x: 10, y: 323, rx: 4 }, { x: -5, y: 352, rx: 4.5 }],
+      trees: [{ x: -42, y: 150, n: 8, sp: 18, k: 'tuft' }, { x: 42, y: 260, n: 8, sp: 18, k: 'tuft' }, { x: -50, y: 300, n: 5, sp: 22, k: 'pine' }, { x: 50, y: 110, n: 5, sp: 22, k: 'pine' }],
+      tilt: [.014, -.006], aim: [[-6, 230]] },
+    { name: 'Inlet Carry', par: 4, tee: [0, 0], pin: [40, 402],
+      fair: [{ path: [[0, 22], [0, 140]], w: [26, 30] }, { path: [[10, 238], [30, 330], [38, 372]], w: [30, 28, 24] }],
+      green: { x: 40, y: 403, rx: 14, ry: 13 },
+      water: [{ path: [[-130, 150], [-40, 180], [30, 205], [130, 232]], w: [30, 34, 34, 30] }],
+      bunkers: [{ x: 23, y: 393, rx: 5 }, { x: 58, y: 411, rx: 5 }, { x: -12, y: 120, rx: 4.5 }],
+      trees: [{ x: -50, y: 80, n: 6, sp: 22, k: 'pine' }, { x: 80, y: 320, n: 6, sp: 24, k: 'pine' }, { x: -20, y: 300, n: 8, sp: 18, k: 'tuft' }],
+      tilt: [-.01, -.01], aim: [[16, 252]] },
+    { name: 'Harbor Home', par: 3, tee: [0, 0], pin: [8, 188],
+      fair: [{ path: [[0, 140], [4, 168]], w: [18, 20] }],
+      green: { x: 8, y: 188, rx: 15, ry: 12, rot: .3 },
+      water: [{ x: 58, y: 150, rx: 28, ry: 52, wob: .14 }],
+      bunkers: [{ x: -11, y: 178, rx: 5 }, { x: -5, y: 201, rx: 5 }],
+      trees: [{ x: -40, y: 110, n: 8, sp: 20, k: 'tuft' }, { x: -30, y: 225, n: 6, sp: 22, k: 'pine' }],
+      tilt: [.01, .014], aim: [] },
+  ] },
+  { id: 'canyon', name: 'Ember Canyon', blurb: 'Autumn mesas, cactus-dotted waste land and ravines to carry.', need: 20, holes: [
+    { name: 'Mesa Start', par: 4, tee: [0, 0], pin: [12, 370],
+      fair: [{ path: [[0, 22], [-6, 150], [2, 260], [10, 336]], w: [26, 32, 30, 24] }],
+      green: { x: 12, y: 371, rx: 14, ry: 12 },
+      waste: [{ path: [[-62, 40], [-58, 200], [-52, 380]], w: [40, 46, 40] }],
+      bunkers: [{ x: 31, y: 240, rx: 9, ry: 6 }, { x: -6, y: 361, rx: 5, ry: 7 }, { x: 31, y: 381, rx: 6, ry: 5 }],
+      trees: [{ x: 52, y: 120, n: 5, sp: 20 }, { x: 56, y: 300, n: 5, sp: 22 }, { x: -60, y: 150, n: 5, sp: 26, k: 'cactus' }, { x: -54, y: 300, n: 4, sp: 26, k: 'cactus' }, { x: 10, y: 412, n: 6, sp: 24 }],
+      tilt: [.01, -.01], aim: [[0, 250]] },
+    { name: 'Gorge Jump', par: 3, tee: [0, 0], pin: [-6, 182],
+      fair: [{ path: [[0, 140], [-4, 162]], w: [18, 18] }],
+      green: { x: -6, y: 182, rx: 13, ry: 11 },
+      water: [{ path: [[-110, 95], [-30, 90], [30, 105], [110, 95]], w: [34, 40, 38, 34] }],
+      bunkers: [{ x: 12, y: 190, rx: 5, ry: 6 }, { x: -24, y: 176, rx: 4, ry: 6 }],
+      trees: [{ x: -40, y: 222, n: 6, sp: 24 }, { x: 46, y: 160, n: 4, sp: 18, k: 'cactus' }, { x: -48, y: 40, n: 4, sp: 18 }],
+      tilt: [.012, -.012], aim: [] },
+    { name: 'Switchback', par: 5, tee: [0, 0], pin: [36, 515],
+      fair: [{ path: [[0, 22], [0, 180], [30, 250], [80, 300], [90, 380], [60, 450], [40, 482]], w: [26, 32, 30, 30, 28, 26, 22] }],
+      green: { x: 36, y: 516, rx: 13, ry: 14 },
+      waste: [{ x: -40, y: 330, rx: 40, ry: 60 }],
+      water: [{ path: [[-90, 410], [-10, 400], [36, 418]], w: [18, 20, 16] }],
+      bunkers: [{ x: 23, y: 501, rx: 5, ry: 7 }, { x: 53, y: 523, rx: 6, ry: 5 }, { x: 112, y: 300, rx: 9, ry: 7 }],
+      trees: [{ x: 142, y: 330, n: 7, sp: 30 }, { x: 52, y: 150, n: 6, sp: 24 }, { x: -40, y: 330, n: 5, sp: 34, k: 'cactus' }, { x: 100, y: 480, n: 5, sp: 22 }],
+      tilt: [-.01, -.012], hills: [{ x: 80, y: 330, r: 30, a: -1.2 }], aim: [[4, 240], [88, 370]] },
+    { name: 'Cactus Alley', par: 4, tee: [0, 0], pin: [0, 352],
+      fair: [{ path: [[0, 22], [4, 150], [-4, 260], [0, 322]], w: [22, 24, 22, 20] }],
+      green: { x: 0, y: 353, rx: 12, ry: 12 },
+      waste: [{ path: [[-52, 0], [-48, 200], [-52, 380]], w: [48, 48, 48] }, { path: [[54, 0], [52, 200], [50, 380]], w: [48, 48, 48] }],
+      bunkers: [{ x: -16, y: 346, rx: 4.5, ry: 7 }, { x: 16, y: 359, rx: 4.5, ry: 7 }],
+      trees: [{ x: -52, y: 100, n: 5, sp: 30, k: 'cactus' }, { x: -50, y: 280, n: 5, sp: 30, k: 'cactus' }, { x: 52, y: 180, n: 5, sp: 30, k: 'cactus' }, { x: 50, y: 330, n: 4, sp: 26, k: 'cactus' }, { x: 0, y: 392, n: 6, sp: 26 }],
+      tilt: [-.008, .014], aim: [[-2, 240]] },
+    { name: 'Sunset Shelf', par: 3, tee: [0, 0], pin: [6, 144],
+      green: { x: 4, y: 143, rx: 11, ry: 9 },
+      waste: [{ x: 4, y: 144, rx: 32, ry: 24 }],
+      water: [{ path: [[-80, 92], [0, 102], [80, 92]], w: [26, 30, 26] }],
+      bunkers: [{ x: -12, y: 151, rx: 4, ry: 5 }],
+      trees: [{ x: -36, y: 150, n: 4, sp: 14, k: 'cactus' }, { x: 44, y: 140, n: 4, sp: 14, k: 'cactus' }, { x: 6, y: 186, n: 6, sp: 22 }],
+      tilt: [-.015, .01], aim: [] },
+    { name: 'Canyon Finale', par: 4, tee: [0, 0], pin: [40, 428],
+      fair: [{ path: [[0, 22], [-5, 160], [10, 242]], w: [26, 30, 26] }, { path: [[20, 312], [35, 380], [38, 396]], w: [28, 26, 22] }],
+      green: { x: 40, y: 429, rx: 14, ry: 13 },
+      water: [{ path: [[-130, 276], [0, 268], [130, 288]], w: [26, 30, 26] }, { x: 74, y: 420, rx: 13, ry: 18, kind: 'pond' }],
+      bunkers: [{ x: 22, y: 421, rx: 5, ry: 6 }],
+      trees: [{ x: -52, y: 120, n: 6, sp: 22 }, { x: 60, y: 180, n: 5, sp: 22 }, { x: -20, y: 442, n: 6, sp: 24 }, { x: 80, y: 360, n: 3, sp: 14, k: 'cactus' }],
+      tilt: [.012, -.01], aim: [[8, 240]] },
+  ] },
+];
+
+/* ===== hole building and ball physics ===== */
+const GRAV = 10.7, DRAG = .0009, LIFT = .14, CURVE = .05, CUP_R = .13, DEG = Math.PI / 180;
+const holeCache = {};
+function roundRectPoly(cx, cy, w, h, r) {
+  const P = [], cs = [[cx + w / 2 - r, cy + h / 2 - r, 0], [cx - w / 2 + r, cy + h / 2 - r, 1], [cx - w / 2 + r, cy - h / 2 + r, 2], [cx + w / 2 - r, cy - h / 2 + r, 3]];
+  for (const [x, y, q] of cs) for (let k = 0; k <= 5; k++) { const a = (q + k / 5) * Math.PI / 2; P.push([x + Math.cos(a) * r, y + Math.sin(a) * r]); }
+  return P;
+}
+function buildHole(ci, hi) {
+  const key = ci + ':' + hi;
+  if (holeCache[key]) return holeCache[key];
+  const C = COURSES[ci], def = C.holes[hi], th = THEMES[C.id], seed = hashStr(C.id + def.name);
+  const H = { def, th, ci, hi, key, par: def.par, tee: def.tee, pin: def.pin, tilt: def.tilt || [0, 0], hills: def.hills || [], aim: def.aim || [], name: def.name };
+  H.fair = (def.fair || []).map((f, i) => ribbonPoly(f.path, f.w, seed + 11 * i + 1));
+  const g = def.green;
+  H.green = blobPoly(g.x, g.y, g.rx, g.ry, g.rot || 0, g.wob ?? .07, seed + 100);
+  H.fringe = blobPoly(g.x, g.y, g.rx + 2.6, g.ry + 2.6, g.rot || 0, g.wob ?? .07, seed + 100);
+  H.bunkers = (def.bunkers || []).map((b, i) => shapePoly(b, seed + 200 + i));
+  H.water = (def.water || []).map((b, i) => ({ P: shapePoly(b, seed + 300 + i), kind: b.kind || th.waterKind }));
+  H.waste = (def.waste || []).map((b, i) => shapePoly(b, seed + 400 + i));
+  H.teeBox = roundRectPoly(def.tee[0], def.tee[1] + 1, 13, 9, 2.2);
+  // bounds
+  let b = { x0: 1e9, y0: 1e9, x1: -1e9, y1: -1e9 };
+  const grow = (q) => { b.x0 = Math.min(b.x0, q.x0); b.y0 = Math.min(b.y0, q.y0); b.x1 = Math.max(b.x1, q.x1); b.y1 = Math.max(b.y1, q.y1); };
+  [...H.fair, H.fringe, ...H.bunkers, ...H.waste, H.teeBox].forEach(P => grow(bbox(P)));
+  for (const t of def.trees || []) grow({ x0: t.x - t.sp, x1: t.x + t.sp, y0: t.y - t.sp, y1: t.y + t.sp });
+  const core = { ...b };
+  // water may run off the sheet (sea), only extend a little for it
+  for (const w of H.water) { const q = bbox(w.P); grow({ x0: Math.max(q.x0, core.x0 - 30), x1: Math.min(q.x1, core.x1 + 30), y0: Math.max(q.y0, core.y0 - 20), y1: Math.min(q.y1, core.y1 + 20) }); }
+  const M = 22; b = { x0: Math.floor(b.x0 - M), y0: Math.floor(b.y0 - M - 8), x1: Math.ceil(b.x1 + M), y1: Math.ceil(b.y1 + M) };
+  H.b = b; H.CS = 2; H.gw = Math.ceil((b.x1 - b.x0) * H.CS); H.gh = Math.ceil((b.y1 - b.y0) * H.CS);
+  H.grid = new Uint8Array(H.gw * H.gh).fill(S.ROUGH);
+  H.waste.forEach(P => fillPoly(H, P, S.WASTE));
+  H.fair.forEach(P => fillPoly(H, P, S.FAIR));
+  fillPoly(H, H.teeBox, S.TEE);
+  fillPoly(H, H.fringe, S.FRINGE);
+  fillPoly(H, H.green, S.GREEN);
+  H.bunkers.forEach(P => fillPoly(H, P, S.SAND));
+  H.water.forEach(w => fillPoly(H, w.P, S.WATER));
+  // trees
+  H.trees = [];
+  const R = rng(seed + 900);
+  for (const c of def.trees || []) {
+    const k = c.k || th.treeKind;
+    let placed = 0;
+    for (let a = 0; a < c.n * 6 && placed < c.n; a++) {
+      const ang = R() * TAU, d = Math.sqrt(R()) * c.sp, x = c.x + Math.cos(ang) * d, y = c.y + Math.sin(ang) * d;
+      let r = k === 'tuft' ? 1.8 + R() * 1.2 : k === 'cactus' ? 2.6 + R() * 1.2 : k === 'pine' ? 4.4 + R() * 2.2 : 5.2 + R() * 2.8;
+      const s = surfAt(H, x, y);
+      if (!(s === S.ROUGH || s === S.WASTE)) continue;
+      let ok = true;
+      for (const [dx, dy] of [[r * .7, 0], [-r * .7, 0], [0, r * .7], [0, -r * .7]]) { const q = surfAt(H, x + dx, y + dy); if (q !== S.ROUGH && q !== S.WASTE) ok = false; }
+      if (!ok) continue;
+      if (k !== 'tuft' && H.trees.some(t => t.k !== 'tuft' && hyp(t.x - x, t.y - y) < (t.r + r) * .62)) continue;
+      const h = k === 'tuft' ? 1.2 : k === 'cactus' ? 5 : k === 'pine' ? r * 2 + 6 : r * 1.6 + 4;
+      H.trees.push({ x, y, r, h, k, pal: Math.floor(R() * th.tree.length), rot: R() * TAU, s: R() });
+      placed++;
+    }
+  }
+  H.trees.sort((p, q) => q.y - p.y);
+  // yardage along the intended route
+  let len = 0, p = def.tee;
+  for (const q of [...H.aim, def.pin]) { len += hyp(q[0] - p[0], q[1] - p[1]); p = q; }
+  H.len = Math.round(len);
+  holeCache[key] = H;
+  return H;
+}
+function surfAt(H, x, y) {
+  const i = Math.floor((x - H.b.x0) * H.CS), j = Math.floor((y - H.b.y0) * H.CS);
+  if (i < 0 || j < 0 || i >= H.gw || j >= H.gh) return S.OOB;
+  return H.grid[j * H.gw + i];
+}
+function slopeGrad(H, x, y, s) {
+  let gx = 0, gy = 0;
+  if (s === S.GREEN || s === S.FRINGE) { gx += H.tilt[0]; gy += H.tilt[1]; }
+  for (const h of H.hills) {
+    const dx = x - h.x, dy = y - h.y, r2 = h.r * h.r, e = Math.exp(-(dx * dx + dy * dy) / r2);
+    gx += h.a * e * (-2 * dx / r2); gy += h.a * e * (-2 * dy / r2);
+  }
+  return [gx, gy];
+}
+function makeWind(th, R) {
+  const mph = Math.round(lerp(th.wind[0], th.wind[1], R())), a = R() * TAU;
+  return { mph, a, x: Math.sin(a) * mph * .4889, y: Math.cos(a) * mph * .4889 };
+}
+
+/* --- ball --- */
+function newBall(x, y) { return { x, y, z: 0, vx: 0, vy: 0, vz: 0, side: 0, back: 0, phase: 'rest', t: 0, bounces: 0, hit: [], sx: x, sy: y, maxZ: 0, R: rng(hashStr(x.toFixed(2) + y.toFixed(2)) + 7) }; }
+function airStep(B, wind, dt) {
+  const wf = Math.min(1, .4 + B.z / 22), wx = wind.x * 3.8 * wf, wy = wind.y * 3.8 * wf;
+  const rx = B.vx - wx, ry = B.vy - wy, rz = B.vz, sp = Math.sqrt(rx * rx + ry * ry + rz * rz);
+  let ax = -DRAG * sp * rx, ay = -DRAG * sp * ry, az = -DRAG * sp * rz - GRAV;
+  const vh = Math.hypot(B.vx, B.vy);
+  if (vh > .5) { az += LIFT * B.back * vh; const k = CURVE * B.side * vh * (B.curve || 1); ax += (B.vy / vh) * k; ay += (-B.vx / vh) * k; }
+  B.vx += ax * dt; B.vy += ay * dt; B.vz += az * dt;
+  B.x += B.vx * dt; B.y += B.vy * dt; B.z += B.vz * dt;
+  if (B.z > B.maxZ) B.maxZ = B.z;
+}
+// main stepper; ev(type, data) reports events for sound/fx
+function stepBall(B, H, wind, dt, ev) {
+  B.t += dt;
+  if (B.phase === 'air') {
+    airStep(B, wind, dt);
+    for (let i = 0; i < H.trees.length; i++) {
+      const t = H.trees[i];
+      if (B.z < t.h && Math.abs(B.x - t.x) < t.r && Math.abs(B.y - t.y) < t.r && hyp(B.x - t.x, B.y - t.y) < t.r * (t.k === 'tuft' ? .8 : .9) && !B.hit.includes(i)) {
+        B.hit.push(i);
+        if (t.k === 'tuft') { B.vx *= .7; B.vy *= .7; ev && ev('tuft', t); continue; }
+        const sp = hyp(B.vx, B.vy) * (.12 + B.R() * .15), a = Math.atan2(B.vx, B.vy) + Math.PI + (B.R() - .5) * 2.6;
+        B.vx = Math.sin(a) * sp; B.vy = Math.cos(a) * sp; B.vz = Math.min(B.vz, 0) * .3; B.side = 0; B.back = 0;
+        ev && ev('tree', t);
+      }
+    }
+    if (B.z <= 0) { B.z = 0; land(B, H, ev); }
+    if (B.t > 20) { B.z = 0; land(B, H, ev); }
+    return;
+  }
+  if (B.phase === 'roll') {
+    const s = surfAt(H, B.x, B.y);
+    if (s === S.WATER) { B.phase = 'water'; ev && ev('water'); return; }
+    if (s === S.OOB) { B.phase = 'oob'; ev && ev('oob'); return; }
+    const mu = SURF[s].mu, [gx, gy] = slopeGrad(H, B.x, B.y, s);
+    const sax = -gx * GRAV, say = -gy * GRAV, sa = hyp(sax, say);
+    B.vx += sax * dt; B.vy += say * dt;
+    let vh = hyp(B.vx, B.vy);
+    if (vh > 0) { const dec = Math.min(vh, mu * dt); B.vx -= B.vx / vh * dec; B.vy -= B.vy / vh * dec; }
+    const px = B.x, py = B.y;
+    B.x += B.vx * dt; B.y += B.vy * dt;
+    vh = hyp(B.vx, B.vy);
+    // cup
+    const cx = H.pin[0], cy = H.pin[1], sx = B.x - px, sy = B.y - py, L2 = sx * sx + sy * sy;
+    let u = L2 > 0 ? ((cx - px) * sx + (cy - py) * sy) / L2 : 0; u = clamp(u, 0, 1);
+    const dc = hyp(px + sx * u - cx, py + sy * u - cy);
+    if (dc < CUP_R && !(B.lip > 0)) {
+      if (vh < 2.5) { B.phase = 'holed'; B.x = cx; B.y = cy; B.vx = B.vy = 0; ev && ev('cup'); return; }
+      if (vh < 3.7) { const a = Math.atan2(B.vx, B.vy) + (B.R() < .5 ? -1 : 1) * (.5 + B.R() * .6); B.vx = Math.sin(a) * vh * .55; B.vy = Math.cos(a) * vh * .55; B.lip = .3; ev && ev('lip'); }
+    }
+    if (B.lip > 0) B.lip -= dt;
+    // trunks
+    for (const t of H.trees) {
+      if (t.k === 'tuft') continue;
+      const tr = t.k === 'cactus' ? t.r * .8 : t.r * .22, dx = B.x - t.x, dy = B.y - t.y, d = hyp(dx, dy);
+      if (d < tr && d > 0) { const nx = dx / d, ny = dy / d, dot = B.vx * nx + B.vy * ny; if (dot < 0) { B.vx -= 1.6 * dot * nx; B.vy -= 1.6 * dot * ny; B.x = t.x + nx * tr; B.y = t.y + ny * tr; ev && ev('trunk'); } }
+    }
+    if ((vh < .04 && sa < mu * .55) || B.t > 30) { B.vx = B.vy = 0; B.phase = 'rest'; ev && ev('rest'); }
+  }
+}
+function land(B, H, ev) {
+  const s = surfAt(H, B.x, B.y);
+  if (s === S.OOB) { B.phase = 'oob'; ev && ev('oob'); return; }
+  if (s === S.WATER) { B.phase = 'water'; ev && ev('water'); return; }
+  const vh = hyp(B.vx, B.vy), P = SURF[s];
+  if (B.bounces === 0) { B.cx = B.x; B.cy = B.y; }
+  if (hyp(B.x - H.pin[0], B.y - H.pin[1]) < CUP_R * 1.6 && vh < 7 && B.bounces < 3) { B.phase = 'holed'; B.x = H.pin[0]; B.y = H.pin[1]; B.vx = B.vy = B.vz = 0; ev && ev('cup', { dunk: 1 }); return; }
+  ev && ev('land', { s, speed: -B.vz, first: B.bounces === 0 });
+  let keep = P.keep;
+  if (B.bounces === 0) { const th = Math.atan2(-B.vz, vh || .01); keep = clamp(P.keep * (1 - .7 * Math.sin(th)) - B.back * P.spin * .35, -.12, .95); }
+  else keep *= .92;
+  B.vx *= keep; B.vy *= keep; B.vz = -B.vz * P.rest; B.bounces++; B.side *= .3; B.back *= .4;
+  if (B.vz < 1.5 || B.bounces > 6) { B.vz = 0; B.phase = 'roll'; }
+  else B.phase = 'air';
+}
+
+/* --- calibration: launch speed needed for a given carry --- */
+const CAL = {};
+function calibrate() {
+  const nowind = { x: 0, y: 0 };
+  for (const c of CLUBS) {
+    if (c.putt) continue;
+    const tab = [];
+    for (let v = 4; v <= 240; v += 2) {
+      const B = { x: 0, y: 0, z: 0, vx: 0, vy: v * Math.cos(c.loft * DEG), vz: v * Math.sin(c.loft * DEG), side: 0, back: c.back, curve: c.curve, maxZ: 0 };
+      let t = 0; while (B.z >= 0 && t < 20) { airStep(B, nowind, 1 / 120); t += 1 / 120; }
+      tab.push([v, B.y]);
+    }
+    CAL[c.id] = tab;
+  }
+}
+function speedFor(club, carry) {
+  const tab = CAL[club.id];
+  if (carry <= tab[0][1]) return tab[0][0] * carry / Math.max(.01, tab[0][1]);
+  for (let i = 1; i < tab.length; i++) if (tab[i][1] >= carry) { const a = tab[i - 1], b = tab[i]; return lerp(a[0], b[0], (carry - a[1]) / (b[1] - a[1])); }
+  return tab[tab.length - 1][0];
+}
+function puttRange(d) { return clamp(Math.ceil(d * 1.6 / 2) * 2, 6, 36); }
+// launch the ball. aim: radians (0 = up the hole, +right). err: -1.4..1.4 (positive = early = pull/hook)
+function hitBall(B, club, aim, power, err, spin, surf, range) {
+  B.sx = B.x; B.sy = B.y; B.t = 0; B.bounces = 0; B.hit = []; B.maxZ = 0; B.lip = 0; B.cx = undefined;
+  const sp = SURF[surf] || SURF[1];
+  if (club.putt) {
+    const d = range * power, v = Math.sqrt(2 * SURF[S.GREEN].mu * d), a = aim - err * club.miss * DEG;
+    B.vx = Math.sin(a) * v; B.vy = Math.cos(a) * v; B.vz = 0; B.side = 0; B.back = 0; B.phase = 'roll'; B.putt = true;
+    return;
+  }
+  B.putt = false;
+  const lm = lieMult(club, surf), carry = club.carry * power * lm, v = speedFor(club, carry);
+  const loft = (club.loft + (surf === S.SAND ? 3 : 0)) * DEG, a = aim - err * club.miss * (sp.spread || 1) * DEG;
+  B.side = clamp(spin.x * .9 - err * .7, -1.6, 1.6); B.back = (club.back - spin.y * .6) * (sp.spin ?? 1); B.curve = club.curve;
+  B.vx = Math.sin(a) * v * Math.cos(loft); B.vy = Math.cos(a) * v * Math.cos(loft); B.vz = v * Math.sin(loft);
+  B.phase = 'air';
+}
+// whole-shot simulation for previews and the test bot
+function simShot(H, x, y, club, aim, power, err, spin, wind, surf, range) {
+  const B = newBall(x, y); hitBall(B, club, aim, power, err, spin, surf, range);
+  const path = []; let n = 0;
+  while ((B.phase === 'air' || B.phase === 'roll') && n < 7200) { stepBall(B, H, wind, 1 / 120, null); if (n % 6 === 0) path.push([B.x, B.y, B.z]); n++; }
+  B.path = path; return B;
+}
+
+/* ===== cut-paper art: static hole render ===== */
+const mkCanvas = (w, h) => { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; };
+let GRAIN = null;
+function grainCanvas() {
+  if (GRAIN) return GRAIN;
+  const N = 220, c = mkCanvas(N, N), x = c.getContext('2d'), R = rng(77);
+  x.fillStyle = '#808080'; x.fillRect(0, 0, N, N);
+  for (let i = 0; i < 2600; i++) { const v = R(); x.fillStyle = v < .5 ? `rgba(255,255,255,${.3 * R()})` : `rgba(0,0,0,${.25 * R()})`; x.fillRect(R() * N, R() * N, 1 + R() * 1.4, 1 + R() * 1.4); }
+  x.lineWidth = .8;
+  for (let i = 0; i < 160; i++) {
+    const w = R() < .5; x.strokeStyle = w ? `rgba(255,255,255,${.15 + .15 * R()})` : `rgba(40,30,20,${.1 + .1 * R()})`;
+    const a = R() * TAU, l = 4 + R() * 16, px = R() * N, py = R() * N;
+    x.beginPath(); x.moveTo(px, py); x.quadraticCurveTo(px + Math.cos(a + .5) * l * .5, py + Math.sin(a + .5) * l * .5, px + Math.cos(a) * l, py + Math.sin(a) * l); x.stroke();
+  }
+  GRAIN = c; return c;
+}
+function paperGrain(ctx, x, y, w, h, alpha = .5) {
+  const pat = ctx.createPattern(grainCanvas(), 'repeat');
+  ctx.save(); ctx.globalAlpha = alpha; ctx.globalCompositeOperation = 'overlay'; ctx.fillStyle = pat; ctx.fillRect(x, y, w, h); ctx.restore();
+}
+function sheetPoly(b, seed) {
+  const R = rng(seed), P = [], base = roundRectPoly((b.x0 + b.x1) / 2, (b.y0 + b.y1) / 2, b.x1 - b.x0, b.y1 - b.y0, 16);
+  for (let i = 0; i < base.length; i++) {
+    const a = base[i], c = base[(i + 1) % base.length], d = hyp(c[0] - a[0], c[1] - a[1]), n = Math.max(1, Math.round(d / 7));
+    for (let k = 0; k < n; k++) { const t = k / n; P.push([lerp(a[0], c[0], t) + (R() - .5) * 1.4, lerp(a[1], c[1], t) + (R() - .5) * 1.4]); }
+  }
+  return P;
+}
+
+function renderHoleArt(H) {
+  if (H.art) return H.art;
+  const MB = 70, b = H.b, wy = b.x1 - b.x0 + MB * 2, hy = b.y1 - b.y0 + MB * 2;
+  const R = Math.min(3, 2300 / Math.max(wy, hy));
+  const ox = b.x0 - MB, oy = b.y1 + MB;
+  const ground = mkCanvas(wy * R, hy * R), over = mkCanvas(wy * R, hy * R);
+  drawGround(ground.getContext('2d'), H, R, ox, oy, ground.width, ground.height, true);
+  drawTrees(over.getContext('2d'), H, R, ox, oy);
+  // a sharper copy around the green for putting
+  const GR = 11, gm = 30, gox = H.pin[0] - gm, goy = H.pin[1] + gm;
+  const green = mkCanvas(gm * 2 * GR, gm * 2 * GR);
+  drawGround(green.getContext('2d'), H, GR, gox, goy, green.width, green.height, false);
+  const gover = mkCanvas(gm * 2 * GR, gm * 2 * GR);
+  drawTrees(gover.getContext('2d'), H, GR, gox, goy);
+  H.art = { ground, over, R, ox, oy, green, gover, GR, gox, goy };
+  return H.art;
+}
+
+function drawGround(ctx, H, R, ox, oy, W, Hp, full) {
+  const th = H.th, b = H.b, seed = hashStr(H.key);
+  const toW = () => ctx.setTransform(R, 0, 0, -R, -ox * R, oy * R);
+  const sh = (blur, dx, dy, a) => { ctx.shadowColor = `rgba(34,24,12,${a})`; ctx.shadowBlur = blur * R; ctx.shadowOffsetX = dx * R; ctx.shadowOffsetY = dy * R; };
+  const noSh = () => { ctx.shadowColor = 'rgba(0,0,0,0)'; ctx.shadowBlur = 0; ctx.shadowOffsetX = ctx.shadowOffsetY = 0; };
+  const fillP = (P, c) => { ctx.beginPath(); polyPath(ctx, P); ctx.fillStyle = c; ctx.fill(); };
+  const edge = (P, c, w) => { ctx.save(); ctx.beginPath(); polyPath(ctx, P); ctx.clip(); ctx.beginPath(); polyPath(ctx, P); ctx.lineWidth = w; ctx.strokeStyle = c; ctx.stroke(); ctx.restore(); };
+  const inner = (P, blur, dx, dy, a) => {
+    ctx.save(); ctx.beginPath(); polyPath(ctx, P); ctx.clip();
+    ctx.beginPath(); ctx.rect(b.x0 - 400, b.y0 - 400, b.x1 - b.x0 + 800, b.y1 - b.y0 + 800); polyPath(ctx, P);
+    sh(blur, dx, dy, a); ctx.fillStyle = '#000'; ctx.fill('evenodd'); ctx.restore(); noSh();
+  };
+  const raised = (P, c, blur = 2.2, dx = .9, dy = 1.2, a = .36) => { ctx.save(); sh(blur, dx, dy, a); fillP(P, c); ctx.restore(); noSh(); };
+  const R2 = rng(seed + 5);
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  ctx.fillStyle = th.bg; ctx.fillRect(0, 0, W, Hp);
+  toW();
+  const x0 = ox, x1 = ox + W / R, y1 = oy, y0 = oy - Hp / R;
+  const sheet = sheetPoly(b, seed);
+  // ---- background scenery
+  if (th.bgKind === 'canyon') {
+    const cols = ['#7e3b27', '#8c4430', '#9b4d34', '#a95b3c', '#b86a45', '#c47a50'];
+    for (let k = 6; k >= 1; k--) {
+      const e = k * 11, q = { x0: b.x0 - e, y0: b.y0 - e, x1: b.x1 + e, y1: b.y1 + e };
+      raised(sheetPoly(q, seed + k), cols[6 - k], 3, 1.2, 1.6, .4);
+    }
+  } else if (th.bgKind === 'sea') {
+    ctx.lineCap = 'round';
+    for (let i = 0; i < (x1 - x0) * (y1 - y0) / 160; i++) {
+      const x = x0 + R2() * (x1 - x0), y = y0 + R2() * (y1 - y0);
+      ctx.strokeStyle = rgba(th.waterLine, .25 + R2() * .3); ctx.lineWidth = .5 + R2() * .5;
+      ctx.beginPath(); ctx.moveTo(x - 2.5, y); ctx.quadraticCurveTo(x, y + 1.6, x + 2.5, y); ctx.stroke();
+    }
+    // sandy beach band under the sheet
+    const q = { x0: b.x0 - 9, y0: b.y0 - 9, x1: b.x1 + 9, y1: b.y1 + 9 };
+    raised(sheetPoly(q, seed + 2), '#e9d9ad', 3, 1, 1.3, .3);
+    const q2 = { x0: b.x0 - 4, y0: b.y0 - 4, x1: b.x1 + 4, y1: b.y1 + 4 };
+    edge(sheetPoly(q, seed + 2), 'rgba(255,255,255,.5)', 2.2);
+    fillP(sheetPoly(q2, seed + 3), '#dccb98');
+  } else {
+    // hedges and bushes
+    const pal = th.tree[0];
+    for (let i = 0; i < (x1 - x0) * (y1 - y0) / 70; i++) {
+      const x = x0 + R2() * (x1 - x0), y = y0 + R2() * (y1 - y0);
+      if (x > b.x0 - 4 && x < b.x1 + 4 && y > b.y0 - 4 && y < b.y1 + 4) continue;
+      const r = 3 + R2() * 4;
+      ctx.fillStyle = 'rgba(20,40,15,.3)'; ctx.beginPath(); ctx.arc(x + .8, y - 1, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = pal[0]; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+      ctx.fillStyle = pal[1]; ctx.beginPath(); ctx.arc(x - r * .2, y + r * .2, r * .7, 0, TAU); ctx.fill();
+      if (R2() < .3) { ctx.fillStyle = R2() < .5 ? '#f3a0b4' : '#fdf6e3'; ctx.beginPath(); ctx.arc(x + (R2() - .5) * r, y + (R2() - .5) * r, .5, 0, TAU); ctx.fill(); }
+    }
+  }
+  // ---- the course sheet
+  raised(sheet, th.rough, 4, 1.6, 2.2, .45);
+  ctx.save(); ctx.beginPath(); polyPath(ctx, sheet); ctx.clip();
+  // rough texture: mottled patches, then flecks
+  for (let i = 0; i < (b.x1 - b.x0) * (b.y1 - b.y0) / 900; i++) {
+    const x = b.x0 + R2() * (b.x1 - b.x0), y = b.y0 + R2() * (b.y1 - b.y0);
+    ctx.fillStyle = rgba(R2() < .5 ? shade(th.rough, -.08) : shade(th.rough, .07), .5);
+    ctx.beginPath(); polyPath(ctx, blobPoly(x, y, 6 + R2() * 10, 4 + R2() * 8, R2() * 3, .2, seed + i, 18)); ctx.fill();
+  }
+  ctx.lineCap = 'round';
+  for (let i = 0; i < (b.x1 - b.x0) * (b.y1 - b.y0) / 16; i++) {
+    const x = b.x0 + R2() * (b.x1 - b.x0), y = b.y0 + R2() * (b.y1 - b.y0), v = R2();
+    if (v < .1) { ctx.fillStyle = th.fleck[Math.floor(R2() * th.fleck.length)]; ctx.beginPath(); ctx.arc(x, y, .35 + R2() * .3, 0, TAU); ctx.fill(); }
+    else { ctx.strokeStyle = rgba(shade(th.rough, v < .55 ? -.25 : .25), .45); ctx.lineWidth = .22; ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x + (R2() - .5) * .8, y + .9 + R2() * .6); ctx.stroke(); }
+  }
+  ctx.restore();
+  edge(sheet, 'rgba(255,255,255,.3)', 1.2);
+  // ---- waste areas (sunken, sandy, pebbly)
+  for (const P of H.waste) {
+    fillP(P, th.waste); inner(P, 1.6, .5, .7, .35);
+    ctx.save(); ctx.beginPath(); polyPath(ctx, P); ctx.clip(); const q = bbox(P);
+    for (let i = 0; i < (q.x1 - q.x0) * (q.y1 - q.y0) / 10; i++) { const x = q.x0 + R2() * (q.x1 - q.x0), y = q.y0 + R2() * (q.y1 - q.y0); ctx.fillStyle = R2() < .5 ? 'rgba(120,80,40,.3)' : 'rgba(255,245,220,.5)'; ctx.beginPath(); ctx.arc(x, y, .25 + R2() * .35, 0, TAU); ctx.fill(); }
+    ctx.restore();
+  }
+  // ---- fairways with mowing bands
+  for (const P of H.fair) {
+    raised(P, th.fair[0]);
+    ctx.save(); ctx.beginPath(); polyPath(ctx, P); ctx.clip();
+    const q = bbox(P); ctx.fillStyle = th.fair[1];
+    for (let y = Math.floor(q.y0 / 9) * 9; y < q.y1; y += 18) ctx.fillRect(q.x0 - 2, y, q.x1 - q.x0 + 4, 9);
+    ctx.restore();
+    edge(P, 'rgba(255,255,255,.34)', .9);
+  }
+  // ---- tee box
+  raised(H.teeBox, th.tee, 1.6, .6, .9, .4);
+  ctx.save(); ctx.beginPath(); polyPath(ctx, H.teeBox); ctx.clip(); ctx.fillStyle = shade(th.tee, -.05);
+  for (let x = H.tee[0] - 8; x < H.tee[0] + 8; x += 3) ctx.fillRect(x, H.tee[1] - 6, 1.5, 14);
+  ctx.restore(); edge(H.teeBox, 'rgba(255,255,255,.4)', .7);
+  // ---- fringe and green
+  raised(H.fringe, th.fringe, 1.8, .7, 1, .36);
+  raised(H.green, th.green[0], .9, .35, .5, .3);
+  ctx.save(); ctx.beginPath(); polyPath(ctx, H.green); ctx.clip();
+  const gq = bbox(H.green); ctx.fillStyle = th.green[1];
+  ctx.translate(H.pin[0], H.pin[1]); ctx.rotate(.6);
+  for (let k = -30; k < 30; k += 2) if (k % 4 === 0) ctx.fillRect(k * 1.5, -30, 3, 60);
+  ctx.restore(); toW();
+  edge(H.green, 'rgba(255,255,255,.4)', .6);
+  // slope chevrons
+  ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  for (let x = gq.x0 + 1.3; x < gq.x1; x += 2.6) for (let y = gq.y0 + 1.3; y < gq.y1; y += 2.6) {
+    if (surfAt(H, x, y) !== S.GREEN || hyp(x - H.pin[0], y - H.pin[1]) < 1.6) continue;
+    const [gx, gy] = slopeGrad(H, x, y, S.GREEN), m = hyp(gx, gy);
+    if (m < .004) continue;
+    const dx = -gx / m, dy = -gy / m, s = .55;
+    ctx.strokeStyle = `rgba(48,84,32,${clamp(.18 + m * 9, .2, .55)})`; ctx.lineWidth = .2;
+    ctx.beginPath(); ctx.moveTo(x - dx * s - dy * s * .8, y - dy * s + dx * s * .8); ctx.lineTo(x, y); ctx.lineTo(x - dx * s + dy * s * .8, y - dy * s - dx * s * .8); ctx.stroke();
+  }
+  // ---- bunkers (sunken, raked)
+  for (const P of H.bunkers) {
+    fillP(P, th.sand); inner(P, 1.4, .55, .8, .5);
+    ctx.save(); ctx.beginPath(); polyPath(ctx, P); ctx.clip(); const q = bbox(P);
+    ctx.strokeStyle = 'rgba(255,250,235,.55)'; ctx.lineWidth = .18;
+    for (let y = q.y0; y < q.y1; y += .9) { ctx.beginPath(); for (let x = q.x0; x <= q.x1; x += 1) ctx.lineTo(x, y + Math.sin(x * .7 + y) * .2); ctx.stroke(); }
+    ctx.restore();
+    ctx.beginPath(); polyPath(ctx, P); ctx.lineWidth = .25; ctx.strokeStyle = 'rgba(70,50,25,.35)'; ctx.stroke();
+  }
+  // ---- water, sea and ravines
+  for (const w of H.water) {
+    const P = w.P, q = bbox(P);
+    if (w.kind === 'ravine') {
+      const cols = ['#e0a46a', '#cc8656', '#b56c47', '#9a573b', '#7c4432', '#5c3227'];
+      fillP(P, cols[0]);
+      ctx.save(); ctx.beginPath(); polyPath(ctx, P); ctx.clip();
+      for (let k = 1; k < cols.length; k++) { ctx.save(); ctx.translate(.4 * k, -2.1 * k); ctx.beginPath(); polyPath(ctx, P); ctx.fillStyle = cols[k]; ctx.fill(); ctx.restore(); }
+      ctx.fillStyle = 'rgba(20,10,8,.35)';
+      for (let i = 0; i < (q.x1 - q.x0) * (q.y1 - q.y0) / 20; i++) { ctx.beginPath(); ctx.arc(q.x0 + R2() * (q.x1 - q.x0), q.y0 + R2() * (q.y1 - q.y0), .3, 0, TAU); ctx.fill(); }
+      ctx.restore();
+      inner(P, 2, .6, .8, .45);
+      ctx.beginPath(); polyPath(ctx, P); ctx.lineWidth = .5; ctx.strokeStyle = 'rgba(255,230,190,.45)'; ctx.stroke();
+    } else {
+      if (w.kind === 'sea') { ctx.save(); ctx.beginPath(); polyPath(ctx, sheetPoly({ x0: b.x0 - 9, y0: b.y0 - 9, x1: b.x1 + 9, y1: b.y1 + 9 }, seed + 2)); ctx.clip(); }
+      const deep = w.kind === 'sea' ? th.bg : (th.pond || th.water), wl = th.pondLine || th.waterLine;
+      fillP(P, deep); inner(P, 2.4, .8, 1.1, .5);
+      ctx.save(); ctx.beginPath(); polyPath(ctx, P); ctx.clip();
+      ctx.fillStyle = rgba(shade(deep, .12), .6);
+      for (let i = 0; i < (q.x1 - q.x0) * (q.y1 - q.y0) / 260; i++) { ctx.beginPath(); polyPath(ctx, blobPoly(q.x0 + R2() * (q.x1 - q.x0), q.y0 + R2() * (q.y1 - q.y0), 5 + R2() * 7, 2 + R2() * 3, 0, .2, seed + 50 + i, 16)); ctx.fill(); }
+      ctx.lineCap = 'round';
+      for (let i = 0; i < (q.x1 - q.x0) * (q.y1 - q.y0) / 22; i++) {
+        const x = q.x0 + R2() * (q.x1 - q.x0), y = q.y0 + R2() * (q.y1 - q.y0);
+        ctx.strokeStyle = rgba(wl, .35 + R2() * .35); ctx.lineWidth = .25 + R2() * .2;
+        ctx.beginPath(); ctx.moveTo(x - 1.4, y); ctx.quadraticCurveTo(x, y + .9, x + 1.4, y); ctx.stroke();
+      }
+      ctx.restore();
+      ctx.beginPath(); polyPath(ctx, P); ctx.lineWidth = .45; ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.stroke();
+      if (w.kind === 'sea') ctx.restore();
+    }
+  }
+  // ---- tree shadows on the ground
+  for (const t of H.trees) {
+    if (t.k === 'tuft') continue;
+    const r = t.k === 'cactus' ? t.r * 1.1 : t.r * 1.05, dx = t.r * .5 + t.h * .08, dy = -t.r * .6 - t.h * .08;
+    ctx.fillStyle = 'rgba(25,30,12,.14)'; ctx.beginPath(); ctx.ellipse(t.x + dx, t.y + dy, r * 1.12, r * 1.02, 0, 0, TAU); ctx.fill();
+    ctx.fillStyle = 'rgba(25,30,12,.14)'; ctx.beginPath(); ctx.ellipse(t.x + dx * .8, t.y + dy * .8, r * .95, r * .9, 0, 0, TAU); ctx.fill();
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+  paperGrain(ctx, 0, 0, W, Hp, .55);
+}
+
+function drawTrees(ctx, H, R, ox, oy) {
+  const th = H.th;
+  ctx.setTransform(R, 0, 0, -R, -ox * R, oy * R);
+  const sh = (blur, dx, dy, a) => { ctx.shadowColor = `rgba(30,22,10,${a})`; ctx.shadowBlur = blur * R; ctx.shadowOffsetX = dx * R; ctx.shadowOffsetY = dy * R; };
+  const noSh = () => { ctx.shadowColor = 'rgba(0,0,0,0)'; ctx.shadowBlur = 0; ctx.shadowOffsetX = ctx.shadowOffsetY = 0; };
+  const scallop = (x, y, r, n, rot) => { ctx.beginPath(); for (let i = 0; i < n; i++) { const a = rot + i / n * TAU; ctx.moveTo(x + Math.cos(a) * r * .55 + r * .5, y + Math.sin(a) * r * .55); ctx.arc(x + Math.cos(a) * r * .55, y + Math.sin(a) * r * .55, r * .5, 0, TAU); } ctx.moveTo(x + r * .65, y); ctx.arc(x, y, r * .65, 0, TAU); };
+  for (const t of H.trees) {
+    const pal = th.tree[t.pal % th.tree.length];
+    if (t.k === 'tuft') {
+      ctx.lineCap = 'round'; ctx.lineWidth = .28;
+      for (let i = 0; i < 7; i++) { const a = t.rot + i / 7 * TAU, l = t.r * (.6 + .4 * ((i * 37 % 10) / 10)); ctx.strokeStyle = i % 2 ? '#d9cf9a' : '#8c9a5c'; ctx.beginPath(); ctx.moveTo(t.x, t.y); ctx.quadraticCurveTo(t.x + Math.cos(a + .4) * l * .6, t.y + Math.sin(a + .4) * l * .6, t.x + Math.cos(a) * l, t.y + Math.sin(a) * l); ctx.stroke(); }
+      continue;
+    }
+    if (t.k === 'cactus') {
+      const r = t.r * .55;
+      ctx.save(); sh(.6, .35, .5, .4);
+      ctx.fillStyle = '#4b7a42'; ctx.beginPath(); ctx.arc(t.x, t.y, r, 0, TAU);
+      const a1 = t.rot, a2 = t.rot + 2.4;
+      ctx.moveTo(t.x + Math.cos(a1) * r * 1.6 + r * .45, t.y + Math.sin(a1) * r * 1.6); ctx.arc(t.x + Math.cos(a1) * r * 1.6, t.y + Math.sin(a1) * r * 1.6, r * .45, 0, TAU);
+      ctx.moveTo(t.x + Math.cos(a2) * r * 1.5 + r * .4, t.y + Math.sin(a2) * r * 1.5); ctx.arc(t.x + Math.cos(a2) * r * 1.5, t.y + Math.sin(a2) * r * 1.5, r * .4, 0, TAU);
+      ctx.fill(); ctx.restore(); noSh();
+      ctx.lineWidth = .3; ctx.strokeStyle = 'rgba(30,60,30,.25)';
+      ctx.strokeStyle = 'rgba(120,180,110,.7)'; ctx.lineWidth = .16;
+      for (let i = 0; i < 8; i++) { const a = i / 8 * TAU; ctx.beginPath(); ctx.moveTo(t.x + Math.cos(a) * r * .25, t.y + Math.sin(a) * r * .25); ctx.lineTo(t.x + Math.cos(a) * r * .9, t.y + Math.sin(a) * r * .9); ctx.stroke(); }
+      ctx.fillStyle = '#9cc47a'; ctx.beginPath(); ctx.arc(t.x - r * .25, t.y + r * .25, r * .3, 0, TAU); ctx.fill();
+      if (t.s < .4) { ctx.fillStyle = '#f07aa0'; ctx.beginPath(); ctx.arc(t.x + r * .1, t.y - r * .1, r * .22, 0, TAU); ctx.fill(); }
+      continue;
+    }
+    if (t.k === 'pine') {
+      const star = (r, rot, c, ox2 = 0, oy2 = 0) => { ctx.beginPath(); const n = 10; for (let i = 0; i < n * 2; i++) { const a = rot + i / (n * 2) * TAU, rr = i % 2 ? r * .62 : r; ctx.lineTo(t.x + ox2 + Math.cos(a) * rr, t.y + oy2 + Math.sin(a) * rr); } ctx.closePath(); ctx.fillStyle = c; ctx.fill(); };
+      ctx.save(); sh(1, .6, .9, .4); star(t.r, t.rot, pal[0]); ctx.restore(); noSh();
+      ctx.save(); sh(.6, .3, .5, .3); star(t.r * .7, t.rot + .3, pal[1], -t.r * .08, t.r * .08); ctx.restore(); noSh();
+      ctx.save(); sh(.4, .2, .3, .25); star(t.r * .42, t.rot + .6, pal[2], -t.r * .14, t.r * .14); ctx.restore(); noSh();
+      ctx.fillStyle = '#6b4a2b'; ctx.beginPath(); ctx.arc(t.x - t.r * .14, t.y + t.r * .14, t.r * .09, 0, TAU); ctx.fill();
+      continue;
+    }
+    // round leafy trees (oak / autumn)
+    ctx.save(); sh(1.1, .6, .9, .42); scallop(t.x, t.y, t.r, 7, t.rot); ctx.fillStyle = pal[0]; ctx.fill(); ctx.restore(); noSh();
+    ctx.save(); sh(.6, .3, .5, .3); scallop(t.x - t.r * .12, t.y + t.r * .12, t.r * .76, 6, t.rot + .5); ctx.fillStyle = pal[1]; ctx.fill(); ctx.restore(); noSh();
+    ctx.save(); sh(.4, .2, .3, .22); ctx.beginPath(); ctx.arc(t.x - t.r * .28, t.y + t.r * .28, t.r * .3, 0, TAU); ctx.fillStyle = pal[2]; ctx.fill(); ctx.restore(); noSh();
+    ctx.fillStyle = rgba(pal[2], .8); ctx.beginPath(); ctx.arc(t.x + t.r * .2, t.y + t.r * .38, t.r * .12, 0, TAU); ctx.arc(t.x - t.r * .45, t.y - t.r * .05, t.r * .1, 0, TAU); ctx.fill();
+  }
+  ctx.setTransform(1, 0, 0, 1, 0, 0);
+}
+
+/* ===== sound: everything synthesized with Web Audio ===== */
+const AU = {
+  ctx: null, master: null, sfx: null, mus: null, amb: null, noiseBuf: null, windGain: null, windFilter: null,
+  soundOn: true, musicOn: true, nextNote: 0, step: 0, ambT: 3, scene: 'menu', theme: 'meadow',
+  init() {
+    if (this.ctx) { if (this.ctx.state === 'suspended') this.ctx.resume(); return; }
+    const AC = window.AudioContext || window.webkitAudioContext; if (!AC) return;
+    const c = this.ctx = new AC();
+    this.master = c.createGain(); this.master.gain.value = .9; this.master.connect(c.destination);
+    this.sfx = c.createGain(); this.sfx.gain.value = this.soundOn ? 1 : 0; this.sfx.connect(this.master);
+    this.mus = c.createGain(); this.mus.gain.value = this.musicOn ? .32 : 0; this.mus.connect(this.master);
+    this.amb = c.createGain(); this.amb.gain.value = this.soundOn ? .6 : 0; this.amb.connect(this.master);
+    const len = c.sampleRate * 2, buf = c.createBuffer(1, len, c.sampleRate), d = buf.getChannelData(0);
+    for (let i = 0; i < len; i++) d[i] = Math.random() * 2 - 1;
+    this.noiseBuf = buf;
+    const n = c.createBufferSource(); n.buffer = buf; n.loop = true;
+    this.windFilter = c.createBiquadFilter(); this.windFilter.type = 'bandpass'; this.windFilter.frequency.value = 400; this.windFilter.Q.value = .6;
+    this.windGain = c.createGain(); this.windGain.gain.value = 0;
+    n.connect(this.windFilter); this.windFilter.connect(this.windGain); this.windGain.connect(this.amb); n.start();
+    this.nextNote = c.currentTime + .2;
+  },
+  setSound(on) { this.soundOn = on; if (this.ctx) { this.sfx.gain.value = on ? 1 : 0; this.amb.gain.value = on ? .6 : 0; } },
+  setMusic(on) { this.musicOn = on; if (this.ctx) this.mus.gain.setTargetAtTime(on ? (this.scene === 'menu' ? .32 : .16) : 0, this.ctx.currentTime, .3); },
+  suspend() { if (this.ctx && this.ctx.state === 'running') this.ctx.suspend(); },
+  resume() { if (this.ctx && this.ctx.state === 'suspended') this.ctx.resume(); },
+  env(g, t, a, peak, d) { g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0001, t + a + d); },
+  tone(f, d, type = 'sine', vol = .3, when = 0, f2 = null, dest = null) {
+    if (!this.ctx) return; const c = this.ctx, t = c.currentTime + when, o = c.createOscillator(), g = c.createGain();
+    o.type = type; o.frequency.setValueAtTime(f, t); if (f2) o.frequency.exponentialRampToValueAtTime(f2, t + d);
+    this.env(g, t, .005, vol, d); o.connect(g); g.connect(dest || this.sfx); o.start(t); o.stop(t + d + .05);
+  },
+  noise(d, ftype, f, q, vol, when = 0, f2 = null, dest = null) {
+    if (!this.ctx) return; const c = this.ctx, t = c.currentTime + when, s = c.createBufferSource(), fl = c.createBiquadFilter(), g = c.createGain();
+    s.buffer = this.noiseBuf; fl.type = ftype; fl.frequency.setValueAtTime(f, t); if (f2) fl.frequency.exponentialRampToValueAtTime(f2, t + d); fl.Q.value = q;
+    this.env(g, t, .006, vol, d); s.connect(fl); fl.connect(g); g.connect(dest || this.sfx); s.start(t, Math.random()); s.stop(t + d + .05);
+  },
+  click() { this.tone(900, .05, 'triangle', .12); this.tone(1400, .03, 'sine', .06, .01); },
+  tick() { this.tone(1200, .03, 'square', .05); },
+  swing(power) { this.noise(.22 + power * .1, 'bandpass', 400, 1.2, .35 * (.4 + power), 0, 2400); },
+  hit(club, power, perfect) {
+    if (club.putt) { this.tone(720, .08, 'sine', .3); this.tone(1080, .05, 'triangle', .12); this.noise(.04, 'highpass', 2000, .7, .12); return; }
+    const wood = club.id === 'dr' || club.id === '3w';
+    this.noise(.06, 'highpass', wood ? 1500 : 2600, .8, .55 * (.5 + power));
+    this.tone(wood ? 170 : 260, .12, 'sine', .45 * (.5 + power), 0, wood ? 90 : 150);
+    if (perfect) { this.tone(1568, .25, 'sine', .08, .04); this.tone(2093, .3, 'sine', .06, .09); }
+  },
+  bounce(sp, surf) {
+    const v = clamp(sp / 18, .05, 1);
+    if (surf === S.SAND || surf === S.WASTE) { this.noise(.12, 'lowpass', 600, .8, .3 * v); return; }
+    this.tone(surf === S.GREEN ? 140 : 110, .07, 'sine', .35 * v); this.noise(.03, 'bandpass', 900, 1, .1 * v);
+  },
+  cup() { [0, .09, .16, .22].forEach((w, i) => this.tone(1500 - i * 140, .07, 'triangle', .18, w)); this.noise(.18, 'bandpass', 2800, 3, .08, .05); },
+  lip() { this.tone(1300, .05, 'triangle', .14); this.tone(900, .06, 'triangle', .1, .06); },
+  splash() { this.noise(.7, 'lowpass', 2400, .7, .45, 0, 300); this.noise(.3, 'highpass', 3000, .5, .15, .05); },
+  sand() { this.noise(.25, 'lowpass', 900, .6, .4, 0, 300); },
+  leaves() { this.noise(.35, 'bandpass', 3200, .8, .22); this.noise(.25, 'bandpass', 4200, 1, .12, .08); this.tone(240, .05, 'square', .06, .05); },
+  thunk() { this.tone(160, .08, 'sine', .3); },
+  cheer(big) {
+    if (!this.ctx) return;
+    for (let i = 0; i < (big ? 70 : 34); i++) this.noise(.03, 'bandpass', 1500 + Math.random() * 1500, 2, .08 + Math.random() * .06, Math.random() * (big ? 2 : 1.3));
+    this.noise(big ? 2.2 : 1.4, 'bandpass', 900, .5, .06);
+  },
+  jingle(good) {
+    const n = good ? [523, 659, 784, 1047] : [392, 349];
+    n.forEach((f, i) => { this.tone(f, .25, 'triangle', .14, i * .11); this.tone(f * 2, .2, 'sine', .04, i * .11); });
+  },
+  stamp() { this.tone(90, .12, 'sine', .4); this.noise(.06, 'lowpass', 800, .7, .25); },
+  // ambient life per course
+  ambient(dt, windMph) {
+    if (!this.ctx) return;
+    this.windGain.gain.setTargetAtTime(this.scene === 'game' ? .015 + windMph * .006 : 0, this.ctx.currentTime, .6);
+    this.windFilter.frequency.setTargetAtTime(300 + windMph * 30, this.ctx.currentTime, 1);
+    if (this.scene !== 'game') return;
+    this.ambT -= dt; if (this.ambT > 0) return;
+    this.ambT = 2.5 + Math.random() * 5;
+    const a = this.amb;
+    if (this.theme === 'meadow') { const f = 2600 + Math.random() * 1400; for (let i = 0; i < 2 + Math.floor(Math.random() * 3); i++) this.tone(f, .08, 'sine', .05, i * .11, f * 1.35, a); }
+    else if (this.theme === 'coast') { this.tone(1100, .35, 'sawtooth', .02, 0, 700, a); this.tone(1050, .3, 'sawtooth', .015, .4, 650, a); this.noise(1.6, 'lowpass', 500, .5, .05, 0, 200, a); }
+    else { for (let i = 0; i < 6; i++) this.tone(4200, .025, 'square', .012, i * .07, null, a); }
+  },
+  // gentle generative plucked music
+  music() {
+    if (!this.ctx || !this.musicOn) return;
+    const c = this.ctx, spb = 60 / 88 / 2;
+    if (this.nextNote < c.currentTime - .1) this.nextNote = c.currentTime + .05;
+    const prog = [[0, 4, 7, 11], [9, 12, 16, 19], [5, 9, 12, 16], [7, 11, 14, 17]], root = 196;
+    while (this.nextNote < c.currentTime + .25) {
+      const t = this.nextNote - c.currentTime, bar = Math.floor(this.step / 8) % 4, s = this.step % 8, ch = prog[bar];
+      if (s === 0) this.tone(root / 2 * Math.pow(2, ch[0] / 12), 1.2, 'sine', .22, t, null, this.mus);
+      const pat = [0, 2, 1, 3, 2, 1, 3, 2];
+      if (s !== 5 || Math.random() < .5) { const f = root * Math.pow(2, (ch[pat[s]] + (s > 5 ? 12 : 0)) / 12); this.tone(f, .45, 'triangle', .09, t, null, this.mus); }
+      if (s === 4 && Math.random() < .35) this.tone(root * 4 * Math.pow(2, ch[Math.floor(Math.random() * 4)] / 12), .6, 'sine', .03, t, null, this.mus);
+      this.nextNote += spb; this.step++;
+    }
+  },
+  setScene(sc, theme) {
+    this.scene = sc; if (theme) this.theme = theme;
+    if (this.ctx) this.mus.gain.setTargetAtTime(this.musicOn ? (sc === 'menu' ? .32 : .14) : 0, this.ctx.currentTime, .4);
+  }
+};
+
+/* ===== game state, saving and hole flow ===== */
+const SAVE_KEY = 'paper-fairways-v1';
+const SKINS = [
+  { id: 'classic', name: 'Classic', need: 0, col: '#fbf8ef', trail: '#ffffff' },
+  { id: 'lemon', name: 'Lemon Drop', need: 4, col: '#ffe066', trail: '#fff2a8' },
+  { id: 'mint', name: 'Mint Sprig', need: 10, col: '#9fe3c4', trail: '#d4f7e6' },
+  { id: 'coral', name: 'Coral Kite', need: 16, col: '#ff8f78', trail: '#ffd0c4' },
+  { id: 'stripe', name: 'Barber Pole', need: 24, col: '#fbf8ef', band: '#2f6bb3', trail: '#bcd4f2' },
+  { id: 'confetti', name: 'Confetti', need: 32, col: '#fbf8ef', dots: ['#e4573f', '#f0a830', '#2f6bb3', '#4caf6a'], trail: '#ffe0a8' },
+  { id: 'gold', name: 'Gold Leaf', need: 42, col: '#e8b93c', trail: '#ffe08a', shine: 1 },
+  { id: 'comet', name: 'Comet', need: 999, ace: 1, col: '#e9f3ff', trail: '#8fd3ff', glow: 1 },
+];
+function defaultSave() { return { v: 1, stars: {}, best: {}, holeBest: {}, skin: 'classic', sound: true, music: true, round: null, aces: 0, rounds: 0, helpSeen: false }; }
+function loadSave() {
+  try { const s = JSON.parse(PA.store.getItem(SAVE_KEY)); if (s && s.v === 1) return Object.assign(defaultSave(), s); } catch (e) { }
+  return defaultSave();
+}
+let SV = loadSave();
+function save() { try { PA.store.setItem(SAVE_KEY, JSON.stringify(SV)); } catch (e) { } }
+const totalStars = () => Object.values(SV.stars).reduce((a, b) => a + b, 0);
+const courseStars = ci => COURSES[ci].holes.reduce((a, _, h) => a + (SV.stars[COURSES[ci].id + '-' + h] || 0), 0);
+const coursePar = ci => COURSES[ci].holes.reduce((a, h) => a + h.par, 0);
+const courseOpen = ci => totalStars() >= COURSES[ci].need;
+const skinOpen = k => k.ace ? SV.aces > 0 : totalStars() >= k.need;
+const skinOf = () => SKINS.find(k => k.id === SV.skin && skinOpen(k)) || SKINS[0];
+function scoreName(strokes, par) {
+  if (strokes === 1) return 'Hole in One!';
+  const d = strokes - par;
+  return ({ '-3': 'Albatross!', '-2': 'Eagle!', '-1': 'Birdie!', '0': 'Par', '1': 'Bogey', '2': 'Double Bogey', '3': 'Triple Bogey' })[d] || (d < 0 ? 'Amazing!' : '+' + d);
+}
+const starsFor = (strokes, par) => strokes - par <= -1 ? 3 : strokes === par ? 2 : strokes - par === 1 ? 1 : 0;
+const fmtPar = d => d === 0 ? 'E' : d > 0 ? '+' + d : '' + d;
+
+const G = {
+  screen: 'title', t: 0, cam: { x: 0, y: 0, s: 2 }, vx: 0, vy: 0, btns: [], fx: [], toasts: [], trail: [], clouds: [],
+  ci: 0, hi: 0, H: null, scores: [], putts: [], strokes: 0, ball: null, aim: 0, club: 0, spin: { x: 0, y: 0 }, wind: { x: 0, y: 0, mph: 0, a: 0 },
+  phase: 'intro', meter: null, phaseT: 0, mapView: false, spinOpen: false, fast: false, holdFast: false, preview: null, previewKey: '', puttR: 10,
+  banner: null, result: null, final: null, paused: false, help: false, lastPos: null, flyEvents: 0, R: rng(Date.now() & 0xffffff)
+};
+
+function pruneArt(keep) {
+  for (const k in holeCache) if (!keep.includes(k) && holeCache[k].art) {
+    const a = holeCache[k].art;
+    for (const c of [a.ground, a.over, a.green, a.gover]) { c.width = 1; c.height = 1; }
+    holeCache[k].art = null;
+  }
+}
+function startRound(ci, resume) {
+  G.ci = ci; G.scores = resume ? resume.scores.slice() : []; G.putts = resume ? (resume.putts || []).slice() : [];
+  G.final = null; G.screen = 'play'; G.paused = false;
+  startHole(resume ? resume.hi : 0);
+}
+function startHole(hi) {
+  G.hi = hi; G.H = buildHole(G.ci, hi);
+  pruneArt([G.H.key]);
+  renderHoleArt(G.H);
+  const th = G.H.th;
+  G.ball = newBall(G.H.tee[0], G.H.tee[1]); G.strokes = 0; G.puttsThis = 0;
+  G.wind = makeWind(th, G.R); G.fx = []; G.trail = []; G.toasts = []; G.result = null;
+  G.phase = 'intro'; G.phaseT = 0; G.mapView = false; G.spinOpen = false; G.meter = null; G.lastPos = null;
+  const b = G.H.b, R = G.R; G.clouds = [];
+  for (let i = 0; i < 5; i++) G.clouds.push({ x: lerp(b.x0, b.x1, R()), y: lerp(b.y0, b.y1, R()), r: 22 + R() * 26, s: Math.floor(R() * 1e6) });
+  G.banner = { t: 0, title: G.H.name, sub: `Hole ${hi + 1}  ·  Par ${G.H.par}  ·  ${G.H.len} yd` };
+  autoSetup();
+  // intro flyover: start over the green
+  G.cam.x = G.H.pin[0]; G.cam.y = G.H.pin[1] - 10; G.cam.s = fitScale([[G.H.pin[0] - 40, G.H.pin[1] - 40], [G.H.pin[0] + 40, G.H.pin[1] + 40]], 10, .5, 12);
+  G.introFrom = { x: G.cam.x, y: G.cam.y, s: G.cam.s };
+  SV.round = { ci: G.ci, hi, scores: G.scores.slice(), putts: G.putts.slice() }; save();
+  AU.setScene('game', COURSES[G.ci].id);
+}
+function ballSurf() { return surfAt(G.H, G.ball.x, G.ball.y); }
+function onGreenish(s, d) { return s === S.GREEN || (s === S.FRINGE && d < 30); }
+// choose a sensible target, club and aim for the next shot
+function autoSetup() {
+  const H = G.H, B = G.ball, s = ballSurf(), pin = H.pin, dPin = hyp(pin[0] - B.x, pin[1] - B.y);
+  G.spin = { x: 0, y: 0 }; G.meter = null; G.mapView = false;
+  if (onGreenish(s, dPin)) {
+    G.club = PUTTER; G.aim = Math.atan2(pin[0] - B.x, pin[1] - B.y); G.puttR = puttRange(dPin); G.target = pin; updatePreview(); return;
+  }
+  const big = CLUBS[0].carry * lieMult(CLUBS[0], s) + 18;
+  let target = pin;
+  if (dPin > big) {
+    const ahead = H.aim.filter(p => hyp(p[0] - pin[0], p[1] - pin[1]) < dPin - 12);
+    let pick = null;
+    for (const p of ahead) { const d = hyp(p[0] - B.x, p[1] - B.y); if (d <= big) pick = p; }
+    target = pick || ahead[0] || pin;
+  }
+  const d = hyp(target[0] - B.x, target[1] - B.y), toPin = target === pin;
+  let ci = s === S.TEE && !toPin ? 0 : 1;
+  for (let i = PUTTER - 1; i >= (s === S.TEE ? 0 : 1); i--) {
+    const c = CLUBS[i], reach = c.carry * lieMult(c, s) + (toPin ? 2 : 16);
+    if (s === S.SAND && !c.sand && d < 95) continue;
+    if (reach >= d) { ci = i; break; }
+    ci = i;
+  }
+  if (s === S.SAND && d < 95) ci = PUTTER - 1;
+  G.club = ci; G.target = target; G.aim = Math.atan2(target[0] - B.x, target[1] - B.y); G.puttR = puttRange(dPin);
+  updatePreview();
+}
+function updatePreview() {
+  const key = [G.club, G.aim.toFixed(3), G.spin.x.toFixed(2), G.spin.y.toFixed(2), G.ball.x.toFixed(1), G.ball.y.toFixed(1), G.puttR].join(',');
+  if (key === G.previewKey) return; G.previewKey = key;
+  const c = CLUBS[G.club];
+  if (c.putt) { G.preview = null; return; }
+  const B = simShot(G.H, G.ball.x, G.ball.y, c, G.aim, 1, 0, G.spin, { x: 0, y: 0 }, ballSurf(), G.puttR);
+  const path = B.path; let land = path.length - 1;
+  for (let i = 1; i < path.length; i++) if (path[i][2] <= 0.01 && path[i - 1][2] > 0) { land = i; break; }
+  G.preview = { path: path.slice(0, land + 1), land: path[land], end: [B.x, B.y] };
+}
+function changeClub(d) {
+  if (!(G.phase === 'aim')) return;
+  const s = ballSurf(); let c = G.club;
+  for (let k = 0; k < CLUBS.length; k++) {
+    c = (c + d + CLUBS.length) % CLUBS.length;
+    if (c === 0 && s !== S.TEE && false) continue;
+    if (c === PUTTER && s === S.SAND) continue;
+    break;
+  }
+  G.club = c; if (c === PUTTER) G.puttR = puttRange(hyp(G.H.pin[0] - G.ball.x, G.H.pin[1] - G.ball.y));
+  AU.click(); updatePreview();
+}
+function startMeter() {
+  if (G.phase !== 'aim') return;
+  G.spinOpen = false; G.mapView = false;
+  G.phase = 'meter'; G.meter = { st: 1, v: 0, dir: 1, spd: CLUBS[G.club].spd, power: 0 };
+  AU.tick();
+}
+function meterTap() {
+  const M = G.meter; if (!M || G.phase !== 'meter') return;
+  if (M.st === 1) { M.power = Math.max(.03, Math.min(1, M.v)); M.st = 2; AU.tick(); return; }
+  if (M.st === 2) fire(M.v);
+}
+function updateMeter(dt) {
+  const M = G.meter; if (!M) return;
+  if (M.st === 1) {
+    M.v += M.dir * M.spd * dt;
+    if (M.v >= 1) { M.v = 1; M.dir = -1; }
+    if (M.v <= 0 && M.dir < 0) { G.phase = 'aim'; G.meter = null; toast('Swing cancelled', '#8a7d6a'); }
+  } else if (M.st === 2) {
+    M.v -= M.spd * 1.25 * dt;
+    if (M.v <= -.16) fire(-.16);
+  }
+}
+function fire(acc) {
+  const M = G.meter, c = CLUBS[G.club], s = ballSurf(), tol = c.putt ? .2 : .13;
+  const err = Math.abs(acc) < .022 ? 0 : clamp(acc / tol, -1.4, 1.4);
+  G.lastPos = { x: G.ball.x, y: G.ball.y };
+  hitBall(G.ball, c, G.aim, M.power, err, G.spin, s, G.puttR);
+  G.shot = { club: c, power: M.power, err, sx: G.ball.x, sy: G.ball.y, surf: s };
+  G.strokes++; if (c.putt) G.puttsThis++;
+  G.phase = 'fly'; G.phaseT = 0; G.meter = null; G.trail = []; G.flyEvents = 0;
+  AU.swing(M.power); AU.hit(c, M.power, err === 0 && !c.putt);
+  if (!c.putt) {
+    if (err === 0) toast('Perfect strike!', '#2f8a4a');
+    else if (Math.abs(err) > .8) toast(err > 0 ? 'Pulled it left' : 'Pushed it right', '#c4552d');
+    // divot or sand spray
+    const col = s === S.SAND || s === S.WASTE ? G.H.th.sand : shade(G.H.th.fair[0], -.2);
+    for (let i = 0; i < 14; i++) fx(G.ball.x, G.ball.y, .3, (G.R() - .5) * 8 + Math.sin(G.aim) * 4, (G.R() - .5) * 8 + Math.cos(G.aim) * 4, 3 + G.R() * 5, col, .5 + G.R() * .4, 'bit');
+    if (s === S.SAND) AU.sand();
+  }
+}
+function fx(x, y, z, vx, vy, vz, col, life, kind, size = 1) { G.fx.push({ x, y, z, vx, vy, vz, col, life, max: life, kind, size }); }
+function toast(text, col = '#2b2a22') { G.toasts.push({ text, col, t: 0 }); if (G.toasts.length > 3) G.toasts.shift(); }
+function ballEvent(type, d) {
+  const B = G.ball, th = G.H.th;
+  if (type === 'land') {
+    AU.bounce(d.speed, d.s);
+    if (d.first && !B.putt) G.carry = hyp(B.x - G.shot.sx, B.y - G.shot.sy);
+    if (d.s === S.SAND || d.s === S.WASTE) { for (let i = 0; i < 16; i++) fx(B.x, B.y, 0, (G.R() - .5) * 6, (G.R() - .5) * 6, 2 + G.R() * 4, d.s === S.SAND ? th.sand : th.waste, .7, 'bit'); if (d.first) AU.sand(); }
+    else if (d.first && d.speed > 6) for (let i = 0; i < 6; i++) fx(B.x, B.y, 0, (G.R() - .5) * 4, (G.R() - .5) * 4, 1 + G.R() * 2, shade(th.fair[0], -.15), .5, 'bit');
+    if (d.first) fx(B.x, B.y, 0, 0, 0, 0, '#ffffff', .6, 'ring', 1);
+  } else if (type === 'tree') {
+    AU.leaves(); const pal = th.tree[d.pal % th.tree.length];
+    for (let i = 0; i < 12; i++) fx(B.x, B.y, Math.max(1, B.z), (G.R() - .5) * 6, (G.R() - .5) * 6, G.R() * 3, pal[1 + (i % 2)], 1.2, 'leaf');
+    toast('Clipped a tree!', '#6b5a3a');
+  } else if (type === 'tuft') { AU.noise(.12, 'bandpass', 2500, 1, .08); }
+  else if (type === 'trunk') AU.thunk();
+  else if (type === 'lip') { AU.lip(); toast('Lipped out!', '#c4552d'); }
+  else if (type === 'water') {
+    AU.splash(); const kind = waterKindAt(B.x, B.y);
+    if (kind === 'ravine') { for (let i = 0; i < 10; i++) fx(B.x, B.y, 0, (G.R() - .5) * 3, (G.R() - .5) * 3, 1 + G.R() * 2, '#c9925f', .8, 'bit'); }
+    else { fx(B.x, B.y, 0, 0, 0, 0, '#ffffff', 1, 'ring', 1.6); fx(B.x, B.y, 0, 0, 0, 0, '#ffffff', 1.3, 'ring', 1); for (let i = 0; i < 18; i++) fx(B.x, B.y, 0, (G.R() - .5) * 5, (G.R() - .5) * 5, 3 + G.R() * 5, '#d8f3f0', .8, 'drop'); }
+    penalty(kind === 'ravine' ? 'Into the ravine' : kind === 'sea' ? 'Lost to the sea' : 'Splash!', 'water');
+  } else if (type === 'oob') penalty('Out of bounds', 'oob');
+  else if (type === 'cup') holed();
+  else if (type === 'rest') shotDone();
+}
+function waterKindAt(x, y) { for (const w of G.H.water) if (pointInPoly(w.P, x, y)) return w.kind; return G.H.th.waterKind; }
+function penalty(text, kind) {
+  G.phase = 'pen'; G.phaseT = 0; G.strokes++;
+  G.pen = { text, kind, x: G.ball.x, y: G.ball.y };
+  toast(text + '  ·  +1 stroke', '#c4552d'); AU.jingle(false);
+}
+function placeAfterPenalty() {
+  const B = G.ball, H = G.H, P = G.pen, L = G.lastPos;
+  let x = L.x, y = L.y;
+  if (P.kind === 'water') {
+    // drop on dry land, back along the line of flight
+    const dx = L.x - P.x, dy = L.y - P.y, d = hyp(dx, dy) || 1;
+    let found = false;
+    for (let k = 0; k <= d; k += 1) {
+      const qx = P.x + dx / d * k, qy = P.y + dy / d * k, s = surfAt(H, qx, qy);
+      if (s !== S.WATER && s !== S.OOB) {
+        let k2 = Math.min(d, k + 3); const rx = P.x + dx / d * k2, ry = P.y + dy / d * k2, s2 = surfAt(H, rx, ry);
+        if (s2 !== S.WATER && s2 !== S.OOB) { x = rx; y = ry; } else { x = qx; y = qy; }
+        found = true; break;
+      }
+    }
+    if (!found) { x = L.x; y = L.y; }
+  }
+  Object.assign(B, newBall(x, y)); B.phase = 'rest';
+  checkPickup() || (G.phase = 'aim', autoSetup());
+}
+function checkPickup() {
+  if (G.strokes >= G.H.par + 4) { G.strokes = G.H.par + 5; toast('Picked up', '#8a7d6a'); finishHole(false); return true; }
+  return false;
+}
+function shotDone() {
+  const B = G.ball, s = ballSurf(), d = hyp(B.x - G.shot.sx, B.y - G.shot.sy);
+  if (!G.shot.club.putt) toast(`${SURF[s].n}  ·  ${Math.round(d)} yd`, '#2b2a22');
+  else { const left = hyp(B.x - G.H.pin[0], B.y - G.H.pin[1]); if (left < 1.2) toast('So close!', '#2b2a22'); }
+  G.phase = 'settle'; G.phaseT = 0;
+}
+function holed() {
+  G.phase = 'holed'; G.phaseT = 0; AU.cup();
+  const par = G.H.par, d = G.strokes - par;
+  setTimeout(() => { if (G.phase === 'holed') { AU.jingle(d <= 0); if (d < 0 || G.strokes === 1) AU.cheer(d < -1 || G.strokes === 1); } }, 450);
+  if (d <= 0) for (let i = 0; i < (d < 0 ? 70 : 30); i++) fx(G.H.pin[0], G.H.pin[1], 1, (G.R() - .5) * 10, (G.R() - .5) * 10, 6 + G.R() * 8, ['#e4573f', '#f0a830', '#2f6bb3', '#4caf6a', '#fdf6e3'][i % 5], 2 + G.R(), 'confetti');
+  toast(scoreName(G.strokes, par), d < 0 ? '#2f8a4a' : '#2b2a22');
+}
+function finishHole(wasHoled = true) {
+  const H = G.H, id = COURSES[G.ci].id + '-' + G.hi, st = starsFor(G.strokes, H.par);
+  const prevStars = SV.stars[id] || 0, before = totalStars();
+  G.scores[G.hi] = G.strokes; G.putts[G.hi] = G.puttsThis;
+  if (st > prevStars) SV.stars[id] = st;
+  if (!SV.holeBest[id] || G.strokes < SV.holeBest[id]) SV.holeBest[id] = G.strokes;
+  let ace = false; if (wasHoled && G.strokes === 1) { SV.aces = (SV.aces || 0) + 1; ace = true; }
+  G.result = { strokes: G.strokes, par: H.par, name: wasHoled ? scoreName(G.strokes, H.par) : 'Picked up', stars: st, newStars: Math.max(0, st - prevStars), ace, t: 0, unlocks: unlocksBetween(before, totalStars(), ace) };
+  SV.round = { ci: G.ci, hi: G.hi + 1, scores: G.scores.slice(), putts: G.putts.slice() };
+  if (G.hi + 1 >= COURSES[G.ci].holes.length) SV.round = null;
+  save();
+  G.phase = 'card'; G.phaseT = 0; AU.stamp();
+  // warm up the next hole's art while the card is up
+  if (G.hi + 1 < COURSES[G.ci].holes.length) setTimeout(() => { if (G.phase === 'card') { const N = buildHole(G.ci, G.hi + 1); pruneArt([G.H.key, N.key]); renderHoleArt(N); } }, 600);
+}
+function unlocksBetween(a, b, ace) {
+  const out = [];
+  COURSES.forEach(c => { if (c.need > a && c.need <= b) out.push('New course: ' + c.name); });
+  SKINS.forEach(k => { if (!k.ace && k.need > a && k.need <= b) out.push('New ball: ' + k.name); if (k.ace && ace && SV.aces === 1) out.push('New ball: ' + k.name); });
+  return out;
+}
+function nextHole() {
+  AU.click();
+  if (G.hi + 1 < COURSES[G.ci].holes.length) startHole(G.hi + 1);
+  else finishRound();
+}
+function finishRound() {
+  const id = COURSES[G.ci].id, tot = G.scores.reduce((a, b) => a + b, 0), par = coursePar(G.ci);
+  const prev = SV.best[id], isBest = !prev || tot < prev;
+  if (isBest) SV.best[id] = tot;
+  SV.rounds = (SV.rounds || 0) + 1; SV.round = null; save();
+  G.final = { tot, par, isBest, prev, t: 0, stars: courseStars(G.ci) };
+  G.screen = 'final'; AU.setScene('menu'); AU.jingle(true);
+}
+
+/* ---- per-frame update ---- */
+function update(dt) {
+  G.t += dt;
+  for (const t of G.toasts) t.t += dt;
+  G.toasts = G.toasts.filter(t => t.t < 2.6);
+  if (G.screen !== 'play' || G.paused) return;
+  const H = G.H;
+  // clouds drift with the wind
+  const wl = Math.max(1.5, hyp(G.wind.x, G.wind.y));
+  for (const c of G.clouds) {
+    c.x += (G.wind.x || .8) / wl * 3 * dt * (1 + G.wind.mph / 8); c.y += (G.wind.y || .5) / wl * 3 * dt * (1 + G.wind.mph / 8);
+    if (c.x > H.b.x1 + 60) c.x = H.b.x0 - 60; if (c.x < H.b.x0 - 60) c.x = H.b.x1 + 60;
+    if (c.y > H.b.y1 + 60) c.y = H.b.y0 - 60; if (c.y < H.b.y0 - 60) c.y = H.b.y1 + 60;
+  }
+  if (G.banner) { G.banner.t += dt; if (G.banner.t > 3.4) G.banner = null; }
+  G.phaseT += dt;
+  if (G.phase === 'intro') { if (G.phaseT > 2.8) G.phase = 'aim'; }
+  else if (G.phase === 'aim') { if (G.keyAim) { G.aim += G.keyAim * dt * (G.keyFine ? .12 : .7); updatePreview(); } }
+  else if (G.phase === 'meter') updateMeter(dt);
+  else if (G.phase === 'fly') {
+    const speed = G.holdFast ? 3 : 1, n = Math.round(dt * 120 * speed);
+    for (let i = 0; i < n && G.phase === 'fly'; i++) stepBall(G.ball, H, G.wind, 1 / 120, ballEvent);
+    const B = G.ball;
+    if (G.phase === 'fly' || G.phase === 'settle' || G.phase === 'holed') { G.trail.push([B.x, B.y, B.z]); if (G.trail.length > 70) G.trail.shift(); }
+  } else if (G.phase === 'settle') { if (G.phaseT > .9) { checkPickup() || (G.phase = 'aim', autoSetup()); } }
+  else if (G.phase === 'pen') { if (G.phaseT > 1.6) placeAfterPenalty(); }
+  else if (G.phase === 'holed') { if (G.phaseT > 2.4) finishHole(true); }
+  else if (G.phase === 'card') { if (G.result) G.result.t += dt; }
+  // effects
+  for (const p of G.fx) {
+    p.life -= dt;
+    if (p.kind === 'ring') continue;
+    p.vz -= (p.kind === 'confetti' || p.kind === 'leaf' ? 4 : 14) * dt;
+    if (p.kind === 'confetti' || p.kind === 'leaf') { p.vx *= 1 - dt * 1.2; p.vy *= 1 - dt * 1.2; p.vz = Math.max(p.vz, -2.5); }
+    p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; if (p.z < 0) { p.z = 0; p.vx *= .5; p.vy *= .5; p.vz = 0; }
+  }
+  G.fx = G.fx.filter(p => p.life > 0);
+  updateCamera(dt);
+  AU.ambient(dt, G.wind.mph);
+}
+
+/* ---- camera ---- */
+function viewRect() { const top = 92, bot = W < 700 ? 156 : 132; return { x: 0, y: top, w: W, h: Math.max(120, Hh - top - bot) }; }
+function fitScale(pts, pad, sMin, sMax) {
+  const q = bbox(pts), v = viewRect();
+  const w = Math.max(4, q.x1 - q.x0), h = Math.max(4, q.y1 - q.y0);
+  return clamp(Math.min((v.w - pad * 2) / w, (v.h - pad * 2) / h), sMin, sMax);
+}
+function camTarget() {
+  const B = G.ball, H = G.H, pin = H.pin, c = CLUBS[G.club];
+  if (G.mapView) { const b = H.b, s = fitScale([[b.x0, b.y0], [b.x1, b.y1]], 6, .3, 6); return { x: (b.x0 + b.x1) / 2, y: (b.y0 + b.y1) / 2, s }; }
+  if (G.phase === 'fly' || G.phase === 'settle' || G.phase === 'pen' || G.phase === 'holed' || G.phase === 'card') {
+    if (G.shot && G.shot.club.putt) { const pts = [[B.x, B.y], pin]; const s = fitScale([[Math.min(B.x, pin[0]) - 6, Math.min(B.y, pin[1]) - 6], [Math.max(B.x, pin[0]) + 6, Math.max(B.y, pin[1]) + 6]], 20, 2, 14); return { x: (B.x + pin[0]) / 2, y: (B.y + pin[1]) / 2, s }; }
+    const s = G.flyS || G.cam.s;
+    return { x: B.x + B.vx * .45, y: B.y + B.vy * .45, s: G.phase === 'fly' ? s : Math.max(s, Math.min(8, s * 1.15)) };
+  }
+  // aiming
+  if (c.putt) {
+    const x0 = Math.min(B.x, pin[0]) - 5, x1 = Math.max(B.x, pin[0]) + 5, y0 = Math.min(B.y, pin[1]) - 5, y1 = Math.max(B.y, pin[1]) + 5;
+    return { x: (x0 + x1) / 2, y: (y0 + y1) / 2, s: fitScale([[x0, y0], [x1, y1]], 24, 2, 16) };
+  }
+  const P = G.preview, pts = [[B.x, B.y]];
+  if (P) { pts.push([P.land[0], P.land[1]]); pts.push(P.end); }
+  if (hyp(pin[0] - B.x, pin[1] - B.y) < (c.carry || 100) * 1.3) pts.push(pin);
+  const q = bbox(pts), s = fitScale([[q.x0 - 12, q.y0 - 12], [q.x1 + 12, q.y1 + 12]], 16, .8, 8);
+  return { x: (q.x0 + q.x1) / 2, y: (q.y0 + q.y1) / 2, s };
+}
+function clampCam() {
+  // keep the view over the drawn course where it fits
+  const b = G.H.b, v = viewRect(), hw = v.w / 2 / G.cam.s, hh = v.h / 2 / G.cam.s, m = 4;
+  const x0 = b.x0 - m + hw, x1 = b.x1 + m - hw, y0 = b.y0 - m + hh, y1 = b.y1 + m - hh;
+  G.cam.x = x0 > x1 ? (b.x0 + b.x1) / 2 : clamp(G.cam.x, x0, x1);
+  G.cam.y = y0 > y1 ? (b.y0 + b.y1) / 2 : clamp(G.cam.y, y0, y1);
+}
+function updateCamera(dt) {
+  const T = camTarget();
+  if (G.phase === 'intro' && !G.mapView) {
+    const k = ease(clamp((G.phaseT - .5) / 2.2, 0, 1)), F = G.introFrom;
+    G.cam.x = lerp(F.x, T.x, k); G.cam.y = lerp(F.y, T.y, k); G.cam.s = Math.exp(lerp(Math.log(F.s), Math.log(T.s), k)); clampCam();
+    return;
+  }
+  if (G.phase === 'aim' || G.phase === 'meter') G.flyS = G.cam.s;
+  const k = 1 - Math.exp(-dt * (G.phase === 'fly' ? 5 : 3.2));
+  G.cam.x = lerp(G.cam.x, T.x, k); G.cam.y = lerp(G.cam.y, T.y, k);
+  G.cam.s = Math.exp(lerp(Math.log(G.cam.s), Math.log(T.s), k * .8));
+  clampCam();
+}
+
+/* ===== drawing, screens and input ===== */
+let cv, ctx, W = 390, Hh = 844, DPR = 1, PAT = null;
+const PAPER = '#f4ecd8', INK = '#2b2a22', CORAL = '#e4573f', LEAF = '#3f8a4f', GOLD = '#e8a92e', SKY = '#2f6bb3';
+const FH = s => `800 ${s}px Rockwell, "Roboto Slab", Arvo, "Museo Slab", Georgia, serif`;
+const FU = (s, w = 700) => `${w} ${s}px "Avenir Next", Nunito, "Segoe UI", "Helvetica Neue", Arial, sans-serif`;
+
+function rr(x, y, w, h, r) { r = Math.min(r, w / 2, h / 2); ctx.beginPath(); ctx.moveTo(x + r, y); ctx.arcTo(x + w, y, x + w, y + h, r); ctx.arcTo(x + w, y + h, x, y + h, r); ctx.arcTo(x, y + h, x, y, r); ctx.arcTo(x, y, x + w, y, r); ctx.closePath(); }
+function grainFill(x, y, w, h, a = .4) { if (!PAT) PAT = ctx.createPattern(grainCanvas(), 'repeat'); ctx.save(); ctx.globalAlpha = a; ctx.globalCompositeOperation = 'overlay'; ctx.fillStyle = PAT; ctx.fillRect(x, y, w, h); ctx.restore(); }
+function panel(x, y, w, h, o = {}) {
+  const r = o.r ?? 12;
+  ctx.save();
+  ctx.fillStyle = `rgba(40,26,14,${o.sh ?? .3})`; rr(x + (o.dx ?? 3), y + (o.dy ?? 4), w, h, r); ctx.fill();
+  ctx.fillStyle = o.fill || PAPER; rr(x, y, w, h, r); ctx.fill();
+  rr(x, y, w, h, r); ctx.clip(); grainFill(x, y, w, h, .5);
+  ctx.strokeStyle = 'rgba(255,255,255,.55)'; ctx.lineWidth = 2; rr(x + 1, y + 1, w - 2, h - 2, Math.max(1, r - 1)); ctx.stroke();
+  ctx.restore();
+}
+function txt(s, x, y, font, col, align = 'left', base = 'alphabetic') { ctx.font = font; ctx.fillStyle = col; ctx.textAlign = align; ctx.textBaseline = base; ctx.fillText(s, x, y); }
+function cutText(s, x, y, size, top, mid, align = 'center', font = FH) {
+  ctx.font = font(size); ctx.textAlign = align; ctx.textBaseline = 'alphabetic';
+  ctx.fillStyle = 'rgba(30,20,10,.3)'; ctx.fillText(s, x + size * .07, y + size * .1);
+  ctx.fillStyle = mid; ctx.fillText(s, x + size * .035, y + size * .05);
+  ctx.fillStyle = top; ctx.fillText(s, x, y);
+}
+function fitSize(s, maxW, size, fn) { ctx.font = fn(size); while (ctx.measureText(s).width > maxW && size > 9) { size--; ctx.font = fn(size); } return size; }
+function wrap(s, maxW, font) { ctx.font = font; const out = []; let line = ''; for (const w of s.split(' ')) { const t = line ? line + ' ' + w : w; if (ctx.measureText(t).width > maxW && line) { out.push(line); line = w; } else line = t; } if (line) out.push(line); return out; }
+function starShape(x, y, r, fill, stroke) {
+  ctx.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, q = i % 2 ? r * .45 : r; ctx.lineTo(x + Math.cos(a) * q, y + Math.sin(a) * q); } ctx.closePath();
+  ctx.fillStyle = fill; ctx.fill(); if (stroke) { ctx.lineWidth = 1.5; ctx.strokeStyle = stroke; ctx.stroke(); }
+}
+function icon(k, x, y, s, col) {
+  ctx.save(); ctx.translate(x, y); ctx.strokeStyle = col; ctx.fillStyle = col; ctx.lineWidth = Math.max(2, s * .12); ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+  const h = s / 2;
+  if (k === 'pause') { ctx.fillRect(-h * .55, -h * .6, h * .35, h * 1.2); ctx.fillRect(h * .2, -h * .6, h * .35, h * 1.2); }
+  else if (k === 'back' || k === 'left') { ctx.beginPath(); ctx.moveTo(h * .35, -h * .6); ctx.lineTo(-h * .3, 0); ctx.lineTo(h * .35, h * .6); ctx.stroke(); }
+  else if (k === 'right') { ctx.beginPath(); ctx.moveTo(-h * .35, -h * .6); ctx.lineTo(h * .3, 0); ctx.lineTo(-h * .35, h * .6); ctx.stroke(); }
+  else if (k === 'map') { ctx.beginPath(); ctx.moveTo(-h * .7, -h * .45); ctx.lineTo(-h * .25, -h * .65); ctx.lineTo(h * .25, -h * .45); ctx.lineTo(h * .7, -h * .65); ctx.lineTo(h * .7, h * .45); ctx.lineTo(h * .25, h * .65); ctx.lineTo(-h * .25, h * .45); ctx.lineTo(-h * .7, h * .65); ctx.closePath(); ctx.stroke(); ctx.beginPath(); ctx.moveTo(-h * .25, -h * .65); ctx.lineTo(-h * .25, h * .45); ctx.moveTo(h * .25, -h * .45); ctx.lineTo(h * .25, h * .65); ctx.stroke(); }
+  else if (k === 'sound' || k === 'mute') { ctx.beginPath(); ctx.moveTo(-h * .7, -h * .25); ctx.lineTo(-h * .35, -h * .25); ctx.lineTo(0, -h * .6); ctx.lineTo(0, h * .6); ctx.lineTo(-h * .35, h * .25); ctx.lineTo(-h * .7, h * .25); ctx.closePath(); ctx.fill(); if (k === 'sound') { ctx.beginPath(); ctx.arc(0, 0, h * .45, -.8, .8); ctx.stroke(); ctx.beginPath(); ctx.arc(0, 0, h * .8, -.8, .8); ctx.stroke(); } else { ctx.beginPath(); ctx.moveTo(h * .25, -h * .3); ctx.lineTo(h * .8, h * .3); ctx.moveTo(h * .8, -h * .3); ctx.lineTo(h * .25, h * .3); ctx.stroke(); } }
+  else if (k === 'music' || k === 'nomusic') { ctx.beginPath(); ctx.ellipse(-h * .35, h * .45, h * .25, h * .18, -.4, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.ellipse(h * .45, h * .3, h * .25, h * .18, -.4, 0, TAU); ctx.fill(); ctx.beginPath(); ctx.moveTo(-h * .12, h * .45); ctx.lineTo(-h * .12, -h * .55); ctx.lineTo(h * .68, -h * .7); ctx.lineTo(h * .68, h * .3); ctx.stroke(); if (k === 'nomusic') { ctx.beginPath(); ctx.moveTo(-h * .8, -h * .8); ctx.lineTo(h * .8, h * .8); ctx.stroke(); } }
+  else if (k === 'lock') { ctx.beginPath(); ctx.arc(0, -h * .15, h * .35, Math.PI, 0); ctx.stroke(); rr(-h * .55, -h * .15, h * 1.1, h * .85, 3); ctx.fill(); }
+  else if (k === 'help') { ctx.font = FH(s * .8); ctx.textAlign = 'center'; ctx.textBaseline = 'middle'; ctx.fillText('?', 0, s * .04); }
+  else if (k === 'ball') { ctx.beginPath(); ctx.arc(0, 0, h * .62, 0, TAU); ctx.stroke(); ctx.beginPath(); ctx.arc(-h * .18, -h * .2, h * .12, 0, TAU); ctx.arc(h * .2, -h * .05, h * .1, 0, TAU); ctx.arc(-h * .05, h * .25, h * .1, 0, TAU); ctx.fill(); }
+  else if (k === 'home') { ctx.beginPath(); ctx.moveTo(-h * .7, 0); ctx.lineTo(0, -h * .65); ctx.lineTo(h * .7, 0); ctx.moveTo(-h * .5, -h * .15); ctx.lineTo(-h * .5, h * .6); ctx.lineTo(h * .5, h * .6); ctx.lineTo(h * .5, -h * .15); ctx.stroke(); }
+  ctx.restore();
+}
+function button(id, x, y, w, h, label, o, fn) {
+  const p = G.pressed === id && !o.disabled, r = o.r ?? 12, col = o.color || CORAL, tc = o.tcol || '#fff8ea';
+  ctx.save(); ctx.globalAlpha = o.disabled ? .45 : 1;
+  const ox = p ? 2 : 0, oy = p ? 3 : 0;
+  ctx.fillStyle = 'rgba(40,26,14,.34)'; rr(x + 3, y + 4, w, h, r); ctx.fill();
+  ctx.fillStyle = col; rr(x + ox, y + oy, w, h, r); ctx.fill();
+  ctx.save(); rr(x + ox, y + oy, w, h, r); ctx.clip(); grainFill(x, y, w, h + 4, .45);
+  ctx.strokeStyle = 'rgba(255,255,255,.4)'; ctx.lineWidth = 2; rr(x + ox + 1.5, y + oy + 1.5, w - 3, h - 3, Math.max(1, r - 1.5)); ctx.stroke(); ctx.restore();
+  if (o.icon) icon(o.icon, x + ox + (label ? 26 : w / 2), y + oy + h / 2, Math.min(26, h * .5), tc);
+  if (label) { const fs = fitSize(label, w - (o.icon ? 56 : 20), o.size || 18, s => o.head ? FH(s) : FU(s, 800)); txt(label, x + ox + (o.icon ? w / 2 + 14 : w / 2), y + oy + h / 2 + fs * .36, o.head ? FH(fs) : FU(fs, 800), tc, 'center'); }
+  ctx.restore();
+  if (!o.disabled) G.btns.push({ id, x, y, w, h, fn, down: o.down });
+}
+function hitBtn(x, y) { for (let i = G.btns.length - 1; i >= 0; i--) { const b = G.btns[i]; if (x >= b.x && x <= b.x + b.w && y >= b.y && y <= b.y + b.h) return b; } return null; }
+
+/* ---------- illustrated scenery for menus ---------- */
+const SCENES = {
+  meadow: { layers: ['#a9d48f', '#8cc275', '#6dab5c', '#4f8f47'], kind: 'hills' },
+  coast: { layers: ['#93c9da', '#62a9c1', '#e9d9ad', '#9fb46f'], kind: 'coast' },
+  canyon: { layers: ['#eab27f', '#dc915f', '#c57147', '#a85637'], kind: 'mesa' },
+};
+function drawScene(id, x, y, w, h, t, big) {
+  const th = THEMES[id], sc = SCENES[id];
+  ctx.save(); ctx.beginPath(); ctx.rect(x, y, w, h); ctx.clip();
+  const g = ctx.createLinearGradient(0, y, 0, y + h); g.addColorStop(0, th.sky[0]); g.addColorStop(1, th.sky[1]);
+  ctx.fillStyle = g; ctx.fillRect(x, y, w, h);
+  const m = Math.min(w, h);
+  // sun with paper rings
+  const sx = x + w * .76, sy = y + h * (big ? .2 : .28);
+  [[.15, '#ffe9a8'], [.11, '#ffd977'], [.075, '#ffc94d']].forEach(([r, c]) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(sx, sy, m * r, 0, TAU); ctx.fill(); });
+  // clouds
+  for (let i = 0; i < 3; i++) {
+    const cx = x + ((i * .37 + t * .012 * (1 + i * .3)) % 1.3 - .15) * w, cy = y + h * (big ? .4 + i * .03 : .12 + i * .09), r = m * (big ? .035 + .01 * i : .05 + .015 * i);
+    ctx.fillStyle = 'rgba(60,40,20,.12)'; ctx.beginPath(); ctx.arc(cx + 3, cy + 4, r, 0, TAU); ctx.arc(cx + r * 1.1 + 3, cy + r * .3 + 4, r * .8, 0, TAU); ctx.arc(cx - r + 3, cy + r * .35 + 4, r * .7, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fffaf0'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.arc(cx + r * 1.1, cy + r * .3, r * .8, 0, TAU); ctx.arc(cx - r, cy + r * .35, r * .7, 0, TAU); ctx.fill();
+  }
+  // birds
+  ctx.strokeStyle = 'rgba(40,30,20,.6)'; ctx.lineWidth = 1.6; ctx.lineCap = 'round';
+  for (let i = 0; i < 3; i++) { const bx = x + ((i * .23 + t * .03) % 1.2 - .1) * w, by = y + h * (.18 + i * .05) + Math.sin(t * 2 + i) * 3, f = Math.sin(t * 6 + i * 2) * 3; ctx.beginPath(); ctx.moveTo(bx - 7, by - f); ctx.quadraticCurveTo(bx - 3, by - 3, bx, by); ctx.quadraticCurveTo(bx + 3, by - 3, bx + 7, by - f); ctx.stroke(); }
+  const L = sc.layers;
+  for (let i = 0; i < 4; i++) {
+    const base = y + h * (big ? .5 + i * .11 : .45 + i * .14), amp = h * .05;
+    ctx.save(); ctx.shadowColor = 'rgba(40,25,10,.28)'; ctx.shadowBlur = 10; ctx.shadowOffsetY = -3;
+    ctx.beginPath(); ctx.moveTo(x, y + h);
+    for (let k = 0; k <= 60; k++) {
+      const u = k / 60; let yy;
+      if (sc.kind === 'mesa') { const q = Math.sin(u * TAU * (1.1 + i * .35) + i * 1.7); yy = base - amp * 1.6 * clamp(q * 3, -1, 1) - amp * .2 * Math.sin(u * 40); }
+      else if (sc.kind === 'coast' && i < 2) yy = base + Math.sin(u * TAU * 6 + t * (1 + i) + i) * amp * .12;
+      else yy = base - Math.sin(u * TAU * (1 + i * .3) + i * 2.1) * amp - Math.sin(u * TAU * 2.3 + i) * amp * .4;
+      ctx.lineTo(x + u * w, yy);
+    }
+    ctx.lineTo(x + w, y + h); ctx.closePath(); ctx.fillStyle = L[i]; ctx.fill(); ctx.restore();
+    // details per layer
+    if (sc.kind === 'hills' && i === 1) for (let k = 0; k < 6; k++) { const u = (k + .5) / 6 + .03 * Math.sin(k * 7), tx = x + u * w, ty = base - Math.sin(u * TAU * 1.3 + 3.1) * amp - Math.sin(u * TAU * 2.3 + 1) * amp * .4; ctx.fillStyle = '#2f6b3c'; ctx.beginPath(); ctx.arc(tx, ty - m * .035, m * .03, 0, TAU); ctx.fill(); ctx.fillStyle = '#4c8f4c'; ctx.beginPath(); ctx.arc(tx - m * .008, ty - m * .042, m * .018, 0, TAU); ctx.fill(); }
+    if (sc.kind === 'coast' && i === 2) { const lx = x + w * .82, ly = base - h * .005, lh = m * .22; ctx.fillStyle = '#fbf3e1'; ctx.beginPath(); ctx.moveTo(lx - lh * .1, ly); ctx.lineTo(lx - lh * .065, ly - lh); ctx.lineTo(lx + lh * .065, ly - lh); ctx.lineTo(lx + lh * .1, ly); ctx.fill(); ctx.fillStyle = CORAL; for (let b = 0; b < 3; b++) { const y0 = ly - lh * (.2 + b * .3); ctx.fillRect(lx - lh * .09 + b * .005 * lh, y0 - lh * .1, lh * .18 - b * .01 * lh, lh * .1); } ctx.fillStyle = '#2b2a22'; ctx.fillRect(lx - lh * .07, ly - lh * 1.12, lh * .14, lh * .12); ctx.fillStyle = '#ffd36e'; ctx.beginPath(); ctx.arc(lx, ly - lh * 1.06, lh * .04, 0, TAU); ctx.fill(); }
+    if (sc.kind === 'mesa' && i === 2) for (let k = 0; k < 4; k++) { const cx = x + w * (.12 + k * .24), cy = base + h * .03, ch = m * .07; ctx.fillStyle = '#4b7a42'; rr(cx - ch * .12, cy - ch, ch * .24, ch, ch * .12); ctx.fill(); rr(cx - ch * .38, cy - ch * .7, ch * .14, ch * .35, ch * .07); ctx.fill(); rr(cx + ch * .24, cy - ch * .8, ch * .14, ch * .4, ch * .07); ctx.fill(); ctx.fillRect(cx - ch * .38, cy - ch * .4, ch * .3, ch * .1); ctx.fillRect(cx + ch * .1, cy - ch * .45, ch * .25, ch * .1); }
+    if (i === 3) {
+      // flag on the nearest layer
+      const fx2 = x + w * .3, fy = base - Math.sin(.3 * TAU * 1.9 + 6.3) * amp - Math.sin(.3 * TAU * 2.3 + 3) * amp * .4 + (sc.kind === 'mesa' ? 0 : 0), ph = m * .16;
+      ctx.fillStyle = 'rgba(0,0,0,.25)'; ctx.beginPath(); ctx.ellipse(fx2, fy + 2, ph * .12, ph * .04, 0, 0, TAU); ctx.fill();
+      ctx.strokeStyle = '#fbf3e1'; ctx.lineWidth = 3; ctx.beginPath(); ctx.moveTo(fx2, fy); ctx.lineTo(fx2, fy - ph); ctx.stroke();
+      const wv = Math.sin(t * 3) * ph * .04;
+      ctx.fillStyle = th.flag; ctx.beginPath(); ctx.moveTo(fx2, fy - ph); ctx.quadraticCurveTo(fx2 + ph * .25, fy - ph + ph * .1 + wv, fx2 + ph * .45, fy - ph + ph * .16 + wv); ctx.quadraticCurveTo(fx2 + ph * .2, fy - ph + ph * .22 - wv, fx2, fy - ph + ph * .32); ctx.fill();
+      if (big) { ctx.fillStyle = '#fbf8ef'; ctx.beginPath(); ctx.arc(fx2 + ph * .9, fy + h * .02, m * .012, 0, TAU); ctx.fill(); }
+    }
+  }
+  grainFill(x, y, w, h, .5);
+  ctx.restore();
+}
+
+/* ---------- world ---------- */
+function w2s(x, y) { return [G.vx + (x - G.cam.x) * G.cam.s, G.vy - (y - G.cam.y) * G.cam.s]; }
+function s2w(sx, sy) { return [G.cam.x + (sx - G.vx) / G.cam.s, G.cam.y - (sy - G.vy) / G.cam.s]; }
+const raise = z => z * clamp(G.cam.s * .6, 1.4, 6);
+function drawBall(x, y, r, k) {
+  ctx.save();
+  if (k.glow) { ctx.fillStyle = 'rgba(143,211,255,.35)'; ctx.beginPath(); ctx.arc(x, y, r * 1.6, 0, TAU); ctx.fill(); }
+  ctx.fillStyle = 'rgba(30,20,10,.35)'; ctx.beginPath(); ctx.arc(x + r * .18, y + r * .25, r, 0, TAU); ctx.fill();
+  ctx.fillStyle = k.col; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.fill();
+  ctx.save(); ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.clip();
+  if (k.band) { ctx.fillStyle = k.band; ctx.fillRect(x - r, y - r * .3, r * 2, r * .6); }
+  if (k.dots) k.dots.forEach((c, i) => { ctx.fillStyle = c; ctx.beginPath(); ctx.arc(x + Math.cos(i * 1.7) * r * .5, y + Math.sin(i * 1.7) * r * .5, r * .22, 0, TAU); ctx.fill(); });
+  const sg = ctx.createRadialGradient(x - r * .35, y - r * .4, r * .1, x, y, r * 1.02);
+  sg.addColorStop(0, 'rgba(255,255,255,.5)'); sg.addColorStop(.45, 'rgba(255,255,255,0)'); sg.addColorStop(.8, 'rgba(70,50,25,.1)'); sg.addColorStop(1, 'rgba(70,50,25,.32)');
+  ctx.fillStyle = sg; ctx.fillRect(x - r, y - r, r * 2, r * 2);
+  ctx.fillStyle = k.shine ? 'rgba(255,250,210,.95)' : 'rgba(255,255,255,.9)'; ctx.beginPath(); ctx.arc(x - r * .38, y - r * .38, r * .22, 0, TAU); ctx.fill();
+  ctx.restore();
+  ctx.strokeStyle = 'rgba(40,30,20,.45)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(x, y, r, 0, TAU); ctx.stroke();
+  ctx.restore();
+}
+function drawWorld() {
+  const H = G.H, A = H.art, s = G.cam.s, th = H.th, v = viewRect();
+  G.vx = W / 2; G.vy = v.y + v.h / 2;
+  ctx.fillStyle = th.bg; ctx.fillRect(0, 0, W, Hh); grainFill(0, 0, W, Hh, .5);
+  const img = (c, R, ox, oy) => { const k = s / R; ctx.setTransform(DPR * k, 0, 0, DPR * k, DPR * (G.vx + (ox - G.cam.x) * s), DPR * (G.vy - (oy - G.cam.y) * s)); ctx.drawImage(c, 0, 0); };
+  const hi = s * DPR > A.R * 1.6;
+  img(A.ground, A.R, A.ox, A.oy); if (hi) img(A.green, A.GR, A.gox, A.goy);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  // drifting cloud shadows
+  for (const c of G.clouds) {
+    const [cx, cy] = w2s(c.x, c.y), r = c.r * s; if (cx < -r * 2 || cx > W + r * 2 || cy < -r * 2 || cy > Hh + r * 2) continue;
+    ctx.fillStyle = 'rgba(20,30,50,.07)'; ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.arc(cx + r * .8, cy + r * .2, r * .7, 0, TAU); ctx.arc(cx - r * .7, cy + r * .3, r * .6, 0, TAU); ctx.fill();
+  }
+  const B = G.ball, pin = H.pin, c = CLUBS[G.club], aiming = G.phase === 'aim' || G.phase === 'meter';
+  // tee markers
+  for (const dx of [-5, 5]) { const [mx, my] = w2s(H.tee[0] + dx, H.tee[1] + 2); const r = clamp(s * .55, 2.5, 7); ctx.fillStyle = 'rgba(30,20,10,.3)'; ctx.beginPath(); ctx.arc(mx + 1.5, my + 2, r, 0, TAU); ctx.fill(); ctx.fillStyle = th.accent; ctx.beginPath(); ctx.arc(mx, my, r, 0, TAU); ctx.fill(); ctx.fillStyle = 'rgba(255,255,255,.6)'; ctx.beginPath(); ctx.arc(mx - r * .3, my - r * .3, r * .35, 0, TAU); ctx.fill(); }
+  // aim guide
+  if (aiming && B) {
+    const [bx, by] = w2s(B.x, B.y);
+    if (c.putt) {
+      const dPin = hyp(pin[0] - B.x, pin[1] - B.y), L = Math.min(G.puttR * .55, dPin * .9 + 1.5) * s, dx = Math.sin(G.aim), dy = -Math.cos(G.aim);
+      for (let d = 10; d < L; d += 9) { const a = 1 - d / L; ctx.fillStyle = `rgba(255,255,255,${.85 * a})`; ctx.beginPath(); ctx.arc(bx + dx * d, by + dy * d, 2.2, 0, TAU); ctx.fill(); }
+      ctx.strokeStyle = 'rgba(255,255,255,.35)'; ctx.lineWidth = 1.5; ctx.setLineDash([4, 5]); ctx.beginPath(); ctx.arc(bx, by, G.puttR * s, 0, TAU); ctx.stroke(); ctx.setLineDash([]);
+    } else if (G.preview) {
+      const P = G.preview.path;
+      for (let i = 1; i < P.length; i += 2) { const [px, py] = w2s(P[i][0], P[i][1]), rd = 1.5 + Math.min(3, P[i][2] * .1); ctx.fillStyle = 'rgba(30,20,10,.25)'; ctx.beginPath(); ctx.arc(px + 1, py + 1.5, rd, 0, TAU); ctx.fill(); ctx.fillStyle = `rgba(255,255,255,${.6 + .35 * Math.sin(i / P.length * Math.PI)})`; ctx.beginPath(); ctx.arc(px, py, rd, 0, TAU); ctx.fill(); }
+      const [lx, ly] = w2s(G.preview.land[0], G.preview.land[1]), rr2 = Math.max(10, 3.5 * s), pulse = 1 + Math.sin(G.t * 4) * .06;
+      ctx.strokeStyle = 'rgba(255,255,255,.95)'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.arc(lx, ly, rr2 * pulse, 0, TAU); ctx.stroke();
+      ctx.strokeStyle = 'rgba(255,255,255,.5)'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(lx, ly, rr2 * .45, 0, TAU); ctx.stroke();
+      ctx.beginPath(); ctx.moveTo(lx - rr2 * 1.3, ly); ctx.lineTo(lx - rr2 * .7, ly); ctx.moveTo(lx + rr2 * .7, ly); ctx.lineTo(lx + rr2 * 1.3, ly); ctx.moveTo(lx, ly - rr2 * 1.3); ctx.lineTo(lx, ly - rr2 * .7); ctx.moveTo(lx, ly + rr2 * .7); ctx.lineTo(lx, ly + rr2 * 1.3); ctx.stroke();
+    }
+  }
+  // cup and flag shadow
+  const [cx, cy] = w2s(pin[0], pin[1]), cr = Math.max(2.6, CUP_R * 1.7 * s), fl = clamp(5.5 * s, 26, 70);
+  ctx.strokeStyle = 'rgba(25,30,10,.25)'; ctx.lineWidth = 2.5; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + fl * .5, cy + fl * .34); ctx.stroke();
+  ctx.fillStyle = '#2a2116'; ctx.beginPath(); ctx.ellipse(cx, cy, cr, cr * .9, 0, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(255,255,255,.7)'; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.ellipse(cx, cy, cr, cr * .9, 0, Math.PI * .1, Math.PI * .9); ctx.stroke();
+  // ball shadow, ball and trees in depth order
+  const k = skinOf(), under = B && H.trees.some(t => t.k !== 'tuft' && B.z < t.h && hyp(B.x - t.x, B.y - t.y) < t.r * .9);
+  let ballFn = null;
+  if (B && !(G.phase === 'holed' || G.phase === 'card') && !(G.phase === 'pen')) {
+    const [bx, by] = w2s(B.x, B.y), r = clamp(s * .42, 4.2, 7.5) * (1 + B.z / 45);
+    if (aiming) { const pr = r + 6 + (G.t * 14 % 10); ctx.strokeStyle = `rgba(255,255,255,${.7 * (1 - (G.t * 14 % 10) / 10)})`; ctx.lineWidth = 2; ctx.beginPath(); ctx.arc(bx, by, pr, 0, TAU); ctx.stroke(); }
+    const sa = .35 * (1 - Math.min(.7, B.z / 40));
+    ctx.fillStyle = `rgba(25,20,10,${sa})`; ctx.beginPath(); ctx.ellipse(bx + 1 + B.z * .05, by + 1.5 + B.z * .05, r * (1 - Math.min(.35, B.z / 70)), r * .8 * (1 - Math.min(.35, B.z / 70)), 0, 0, TAU); ctx.fill();
+    ballFn = () => {
+      // trail
+      if (G.trail.length > 2 && (G.phase === 'fly' || G.phase === 'settle')) {
+        ctx.lineCap = 'round';
+        for (let i = 1; i < G.trail.length; i++) {
+          const a = G.trail[i - 1], b2 = G.trail[i], [x1, y1] = w2s(a[0], a[1]), [x2, y2] = w2s(b2[0], b2[1]);
+          ctx.strokeStyle = rgba(k.trail, (i / G.trail.length) * .7); ctx.lineWidth = r * .9 * (i / G.trail.length);
+          ctx.beginPath(); ctx.moveTo(x1, y1 - raise(a[2])); ctx.lineTo(x2, y2 - raise(b2[2])); ctx.stroke();
+        }
+      }
+      drawBall(bx, by - raise(B.z), r, k);
+    };
+  }
+  const drawOver = () => { const k2 = s / A.R; ctx.setTransform(DPR * k2, 0, 0, DPR * k2, DPR * (G.vx + (A.ox - G.cam.x) * s), DPR * (G.vy - (A.oy - G.cam.y) * s)); ctx.drawImage(A.over, 0, 0); if (hi) { const k3 = s / A.GR; ctx.setTransform(DPR * k3, 0, 0, DPR * k3, DPR * (G.vx + (A.gox - G.cam.x) * s), DPR * (G.vy - (A.goy - G.cam.y) * s)); ctx.drawImage(A.gover, 0, 0); } ctx.setTransform(DPR, 0, 0, DPR, 0, 0); };
+  if (under && ballFn) { ballFn(); drawOver(); } else { drawOver(); ballFn && ballFn(); }
+  // effects
+  for (const p of G.fx) {
+    const [px, py] = w2s(p.x, p.y), a = clamp(p.life / p.max, 0, 1);
+    if (p.kind === 'ring') { const rad = (1 - a) * 3.5 * p.size * s + 4; ctx.strokeStyle = rgba(p.col, a * .8); ctx.lineWidth = 2; ctx.beginPath(); ctx.ellipse(px, py, rad, rad * .9, 0, 0, TAU); ctx.stroke(); continue; }
+    const yy = py - raise(p.z), sz = Math.max(1.5, s * .25) * (p.kind === 'confetti' ? 1.6 : 1);
+    ctx.save(); ctx.globalAlpha = Math.min(1, a * 2); ctx.fillStyle = p.col; ctx.translate(px, yy);
+    if (p.kind === 'confetti' || p.kind === 'leaf') { ctx.rotate(G.t * 6 + p.x); ctx.scale(1, Math.sin(G.t * 8 + p.y) * .8 + .2); }
+    if (p.kind === 'drop') { ctx.beginPath(); ctx.arc(0, 0, sz * .7, 0, TAU); ctx.fill(); }
+    else if (p.kind === 'leaf') { ctx.beginPath(); ctx.ellipse(0, 0, sz * 1.2, sz * .6, 0, 0, TAU); ctx.fill(); }
+    else ctx.fillRect(-sz / 2, -sz / 2, sz, sz * (p.kind === 'confetti' ? .6 : 1));
+    ctx.restore();
+  }
+  // flag on top
+  const wl = hyp(G.wind.x, G.wind.y) || 1, wdx = G.wind.mph < 1 ? 1 : G.wind.x / wl, wdy = G.wind.mph < 1 ? 0 : -G.wind.y / wl;
+  const nearPutt = c.putt && aiming && hyp(B.x - pin[0], B.y - pin[1]) < 8;
+  ctx.save(); ctx.globalAlpha = nearPutt ? .55 : 1;
+  ctx.strokeStyle = 'rgba(30,20,10,.45)'; ctx.lineWidth = 4; ctx.lineCap = 'round'; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - fl); ctx.stroke();
+  ctx.strokeStyle = '#fbf6e8'; ctx.lineWidth = 2.2; ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx, cy - fl); ctx.stroke();
+  const fw = fl * (.42 + Math.min(.15, G.wind.mph * .01)), wav = Math.sin(G.t * (3 + G.wind.mph * .3)) * fl * .05, sgn = wdx >= 0 ? 1 : -1, tip = cy - fl + fl * .16 + wdy * fl * .08;
+  ctx.fillStyle = 'rgba(30,20,10,.25)'; ctx.beginPath(); ctx.moveTo(cx + 2, cy - fl + 3); ctx.quadraticCurveTo(cx + sgn * fw * .5 + 2, cy - fl + fl * .06 + wav + 3, cx + sgn * fw + 2, tip + wav + 3); ctx.quadraticCurveTo(cx + sgn * fw * .45 + 2, cy - fl + fl * .28 - wav + 3, cx + 2, cy - fl + fl * .34 + 3); ctx.fill();
+  ctx.fillStyle = th.flag; ctx.beginPath(); ctx.moveTo(cx, cy - fl); ctx.quadraticCurveTo(cx + sgn * fw * .5, cy - fl + fl * .06 + wav, cx + sgn * fw, tip + wav); ctx.quadraticCurveTo(cx + sgn * fw * .45, cy - fl + fl * .28 - wav, cx, cy - fl + fl * .34); ctx.fill();
+  ctx.fillStyle = 'rgba(255,255,255,.25)'; ctx.beginPath(); ctx.moveTo(cx, cy - fl); ctx.quadraticCurveTo(cx + sgn * fw * .5, cy - fl + fl * .06 + wav, cx + sgn * fw, tip + wav); ctx.lineTo(cx, cy - fl + fl * .12); ctx.fill();
+  ctx.fillStyle = '#fbf6e8'; ctx.beginPath(); ctx.arc(cx, cy - fl, 2.6, 0, TAU); ctx.fill();
+  ctx.restore();
+}
+
+/* ---------- play HUD ---------- */
+function layoutBottom() {
+  const bw = Math.min(W - 24, 620), x0 = (W - bw) / 2, narrow = W < 700;
+  const rowH = 62, rowY = Hh - rowH - 14, my = rowY - 40;
+  return { bw, x0, rowY, rowH, my, mh: 26, narrow };
+}
+function drawHUD() {
+  const H = G.H, th = H.th, c = CLUBS[G.club], B = G.ball;
+  // hole card
+  const cw = W < 430 ? 158 : 196;
+  panel(12, 12, cw, 70, { fill: PAPER });
+  txt(`HOLE ${G.hi + 1} OF ${COURSES[G.ci].holes.length}`, 24, 31, FU(10.5, 800), th.accent);
+  const ns = fitSize(H.name, cw - 24, 19, FH); txt(H.name, 24, 53, FH(ns), INK);
+  txt(`Par ${H.par}  ·  ${H.len} yd`, 24, 72, FU(12.5, 600), 'rgba(43,42,34,.75)');
+  // round score chip
+  const played = G.scores.reduce((a, b, i) => a + (b ? b - COURSES[G.ci].holes[i].par : 0), 0);
+  panel(12, 90, cw, 28, { fill: '#fff8ea', r: 9, dy: 3, dx: 2 });
+  txt(`Shot ${Math.min(G.strokes + (G.phase === 'aim' || G.phase === 'meter' || G.phase === 'intro' ? 1 : 0), H.par + 5) || 1}`, 22, 109, FU(13, 800), INK);
+  txt(`Round ${fmtPar(played)}`, 12 + cw - 10, 109, FU(13, 800), played < 0 ? LEAF : played > 0 ? CORAL : INK, 'right');
+  // pause and map buttons
+  button('pause', W - 56, 12, 44, 44, '', { icon: 'pause', color: PAPER, tcol: INK, r: 22 }, () => { G.paused = true; AU.click(); });
+  if (G.phase === 'aim' || G.mapView) button('map', W - 56, 66, 44, 44, '', { icon: G.mapView ? 'back' : 'map', color: G.mapView ? th.accent : PAPER, tcol: G.mapView ? '#fff8ea' : INK, r: 22 }, () => { G.mapView = !G.mapView; AU.click(); });
+  // wind badge
+  const wx = W - 56 - 46, wy = 46;
+  ctx.fillStyle = 'rgba(40,26,14,.3)'; ctx.beginPath(); ctx.arc(wx + 3, wy + 4, 34, 0, TAU); ctx.fill();
+  ctx.fillStyle = PAPER; ctx.beginPath(); ctx.arc(wx, wy, 34, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(43,42,34,.15)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.arc(wx, wy, 27, 0, TAU); ctx.stroke();
+  txt('N', wx, wy - 21, FU(8, 800), 'rgba(43,42,34,.4)', 'center');
+  if (G.wind.mph > 0) {
+    const a = G.wind.a, dx = Math.sin(a), dy = -Math.cos(a), L = 13 + Math.min(8, G.wind.mph * .6);
+    ctx.save(); ctx.translate(wx, wy - 4); ctx.strokeStyle = SKY; ctx.fillStyle = SKY; ctx.lineWidth = 3.5; ctx.lineCap = 'round';
+    ctx.beginPath(); ctx.moveTo(-dx * L * .7, -dy * L * .7); ctx.lineTo(dx * L * .55, dy * L * .55); ctx.stroke();
+    ctx.beginPath(); ctx.moveTo(dx * L, dy * L); ctx.lineTo(dx * L * .45 - dy * 6, dy * L * .45 + dx * 6); ctx.lineTo(dx * L * .45 + dy * 6, dy * L * .45 - dx * 6); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  } else txt('calm', wx, wy, FU(11, 700), 'rgba(43,42,34,.6)', 'center');
+  txt(`${G.wind.mph} mph`, wx, wy + 22, FU(11, 800), INK, 'center');
+  // toasts
+  G.toasts.forEach((t, i) => {
+    const a = clamp(Math.min(t.t * 6, (2.6 - t.t) * 3), 0, 1), y = 132 + i * 38 - (1 - Math.min(1, t.t * 5)) * 10;
+    ctx.save(); ctx.globalAlpha = a; ctx.font = FU(14, 800); const w = ctx.measureText(t.text).width + 30;
+    panel(W / 2 - w / 2, y, w, 30, { fill: '#fff8ea', r: 15, dx: 2, dy: 3 }); txt(t.text, W / 2, y + 20, FU(14, 800), t.col, 'center'); ctx.restore();
+  });
+  if (G.phase === 'aim' || G.phase === 'meter') drawControls();
+  else if (G.phase === 'fly') {
+    const L = layoutBottom(), msg = G.holdFast ? 'Fast forward' : 'Hold to fast forward';
+    ctx.font = FU(13, 800); const w = ctx.measureText(msg).width + 28;
+    panel(W / 2 - w / 2, L.rowY + 18, w, 30, { fill: 'rgba(244,236,216,.9)', r: 15, dx: 2, dy: 3 }); txt(msg, W / 2, L.rowY + 38, FU(13, 800), 'rgba(43,42,34,.8)', 'center');
+  }
+  if (G.banner) drawBanner();
+}
+function drawControls() {
+  const L = layoutBottom(), c = CLUBS[G.club], B = G.ball, s = ballSurf(), lm = lieMult(c, s), M = G.meter, th = G.H.th;
+  const dPin = hyp(G.H.pin[0] - B.x, G.H.pin[1] - B.y);
+  // info chip above the meter
+  const info = c.putt ? `To the cup  ${Math.round(dPin * 3)} ft  ·  ${SURF[s].n}` : `To pin  ${Math.round(dPin)} yd  ·  ${SURF[s].n}${lm < .99 ? `  −${Math.round((1 - lm) * 100)}%` : ''}`;
+  if (!M) { ctx.font = FU(13, 800); const iw = ctx.measureText(info).width + 26;
+  panel(W / 2 - iw / 2, L.my - 38, iw, 28, { fill: '#fff8ea', r: 14, dx: 2, dy: 3 }); txt(info, W / 2, L.my - 19, FU(13, 800), INK, 'center'); }
+  // meter
+  const mx = L.x0, mw = L.bw, my = L.my, mh = L.mh, X = m => mx + 8 + (m + .16) / 1.16 * (mw - 16);
+  panel(mx, my, mw, mh, { fill: '#fff8ea', r: 13, dx: 2, dy: 3 });
+  ctx.save(); rr(mx + 3, my + 3, mw - 6, mh - 6, 10); ctx.clip();
+  ctx.fillStyle = 'rgba(63,138,79,.18)'; ctx.fillRect(X(-.07), my, X(.07) - X(-.07), mh);
+  ctx.fillStyle = 'rgba(63,138,79,.6)'; ctx.fillRect(X(-.022), my, X(.022) - X(-.022), mh);
+  const pw = M ? (M.st === 1 ? M.v : M.power) : 0;
+  if (pw > 0) { const g = ctx.createLinearGradient(X(0), 0, X(1), 0); g.addColorStop(0, '#f6d55c'); g.addColorStop(1, CORAL); ctx.fillStyle = g; ctx.fillRect(X(0) + 2, my + 6, X(pw) - X(0) - 2, mh - 12); }
+  ctx.strokeStyle = 'rgba(43,42,34,.25)'; ctx.lineWidth = 1;
+  for (const q of [.25, .5, .75, 1]) { ctx.beginPath(); ctx.moveTo(X(q), my + 4); ctx.lineTo(X(q), my + 9); ctx.moveTo(X(q), my + mh - 9); ctx.lineTo(X(q), my + mh - 4); ctx.stroke(); }
+  ctx.restore();
+  ctx.fillStyle = LEAF; ctx.beginPath(); ctx.moveTo(X(0), my - 1); ctx.lineTo(X(0) - 6, my - 9); ctx.lineTo(X(0) + 6, my - 9); ctx.fill();
+  if (!M) txt(c.putt ? 'Tap PUTT, then tap for strength, then on the notch' : 'Tap SWING, then tap for power, then on the notch', X(.55), my + mh / 2 + 4.5, FU(W < 420 ? 11 : 12.5, 700), 'rgba(43,42,34,.6)', 'center');
+  if (M) {
+    if (M.st === 2) { ctx.fillStyle = INK; ctx.beginPath(); ctx.moveTo(X(M.power), my + mh + 1); ctx.lineTo(X(M.power) - 5, my + mh + 8); ctx.lineTo(X(M.power) + 5, my + mh + 8); ctx.fill(); }
+    const nx = X(M.v);
+    ctx.fillStyle = INK; rr(nx - 2.5, my - 5, 5, mh + 10, 2.5); ctx.fill();
+    ctx.fillStyle = '#fff8ea'; ctx.beginPath(); ctx.arc(nx, my - 6, 4, 0, TAU); ctx.fill(); ctx.strokeStyle = INK; ctx.lineWidth = 2; ctx.stroke();
+    if (M.st === 1) {
+      const d = c.putt ? `${Math.round(G.puttR * M.v * 3)} ft` : `${Math.round(c.carry * lm * M.v)} yd`;
+      ctx.font = FU(12, 800); const tw = ctx.measureText(d).width + 14;
+      panel(clamp(nx - tw / 2, 4, W - tw - 4), my - 36, tw, 22, { fill: INK, r: 11, dx: 1, dy: 2 }); txt(d, clamp(nx, 4 + tw / 2, W - 4 - tw / 2), my - 21, FU(12, 800), '#fff8ea', 'center');
+    }
+  }
+  // club selector
+  const cw = Math.min(L.narrow ? 186 : 230, L.bw * .5), y = L.rowY, h = L.rowH;
+  panel(L.x0, y, cw, h, { fill: PAPER });
+  button('clubL', L.x0 + 4, y + 8, 34, h - 16, '', { icon: 'left', color: '#efe3c8', tcol: INK, r: 10, disabled: !!M }, () => changeClub(-1));
+  button('clubR', L.x0 + cw - 38, y + 8, 34, h - 16, '', { icon: 'right', color: '#efe3c8', tcol: INK, r: 10, disabled: !!M }, () => changeClub(1));
+  const nsz = fitSize(c.name, cw - 86, 18, FH); txt(c.name, L.x0 + cw / 2, y + 28, FH(nsz), INK, 'center');
+  txt(c.putt ? `range ${G.puttR * 3} ft` : `${Math.round(c.carry * lm)} yd carry`, L.x0 + cw / 2, y + 47, FU(12, 700), 'rgba(43,42,34,.7)', 'center');
+  // spin button
+  const sx = L.x0 + cw + 12, sr = h / 2;
+  if (!c.putt) {
+    const sp = G.spinOpen;
+    ctx.fillStyle = 'rgba(40,26,14,.3)'; ctx.beginPath(); ctx.arc(sx + sr + 3, y + sr + 4, sr, 0, TAU); ctx.fill();
+    ctx.fillStyle = sp ? th.accent : PAPER; ctx.beginPath(); ctx.arc(sx + sr, y + sr, sr, 0, TAU); ctx.fill();
+    ctx.fillStyle = '#fbf8ef'; ctx.beginPath(); ctx.arc(sx + sr, y + sr - 5, sr * .5, 0, TAU); ctx.fill(); ctx.strokeStyle = 'rgba(43,42,34,.35)'; ctx.lineWidth = 1; ctx.stroke();
+    ctx.fillStyle = CORAL; ctx.beginPath(); ctx.arc(sx + sr + G.spin.x * sr * .4, y + sr - 5 - G.spin.y * sr * .4, 4, 0, TAU); ctx.fill();
+    txt('SPIN', sx + sr, y + h - 6, FU(9.5, 800), sp ? '#fff8ea' : INK, 'center');
+    if (!M) G.btns.push({ id: 'spin', x: sx, y, w: h, h, fn: () => { G.spinOpen = !G.spinOpen; AU.click(); } });
+  }
+  // swing button
+  const swx = c.putt ? sx : sx + h + 12, sww = L.x0 + L.bw - swx;
+  const lab = !M ? (c.putt ? 'PUTT' : 'SWING') : M.st === 1 ? 'POWER!' : 'AIM!';
+  button('swing', swx, y, sww, h, lab, { color: M ? INK : th.accent, size: 22, head: true, down: true }, () => { if (G.phase === 'aim') startMeter(); else meterTap(); });
+  if (G.spinOpen) drawSpinPad(L);
+}
+function drawSpinPad(L) {
+  const w = 230, h = 250, x = W / 2 - w / 2, y = L.my - 50 - h;
+  panel(x, y, w, h, { fill: PAPER });
+  txt('Spin', x + w / 2, y + 28, FH(20), INK, 'center');
+  const cx = x + w / 2, cy = y + 124, R = 72;
+  ctx.fillStyle = 'rgba(40,26,14,.25)'; ctx.beginPath(); ctx.arc(cx + 3, cy + 4, R, 0, TAU); ctx.fill();
+  ctx.fillStyle = '#fbf8ef'; ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.fill();
+  ctx.strokeStyle = 'rgba(43,42,34,.18)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, R * .5, 0, TAU); ctx.stroke();
+  txt('Top', cx, cy - R + 16, FU(11, 800), 'rgba(43,42,34,.55)', 'center'); txt('Back', cx, cy + R - 8, FU(11, 800), 'rgba(43,42,34,.55)', 'center');
+  txt('Draw', cx - R + 22, cy - 6, FU(11, 800), 'rgba(43,42,34,.55)', 'center'); txt('Fade', cx + R - 22, cy - 6, FU(11, 800), 'rgba(43,42,34,.55)', 'center');
+  const dx = cx + G.spin.x * R * .85, dy = cy - G.spin.y * R * .85;
+  ctx.fillStyle = CORAL; ctx.beginPath(); ctx.arc(dx, dy, 10, 0, TAU); ctx.fill(); ctx.strokeStyle = '#fff8ea'; ctx.lineWidth = 3; ctx.stroke();
+  G.btns.push({ id: 'pad', x: cx - R, y: cy - R, w: R * 2, h: R * 2, down: true, fn: () => { G.spinDrag = true; setSpinFrom(G.ptr.x, G.ptr.y); } });
+  G.spinPadGeo = { cx, cy, R: R * .85, x, y, w, h };
+  const d = G.spin.y < -.2 ? 'Stops quickly' : G.spin.y > .2 ? 'Runs out further' : G.spin.x < -.2 ? 'Curves left' : G.spin.x > .2 ? 'Curves right' : 'Normal';
+  txt(d, cx, y + h - 20, FU(12.5, 700), 'rgba(43,42,34,.75)', 'center');
+  button('spinReset', x + w - 62, y + 10, 52, 26, 'Reset', { color: '#efe3c8', tcol: INK, size: 12, r: 9 }, () => { G.spin = { x: 0, y: 0 }; updatePreview(); });
+}
+function setSpinFrom(px, py) {
+  const g = G.spinPadGeo; if (!g) return;
+  let x = (px - g.cx) / g.R, y = -(py - g.cy) / g.R; const m = hyp(x, y); if (m > 1) { x /= m; y /= m; } if (m < .15) { x = 0; y = 0; }
+  G.spin = { x: Math.round(x * 20) / 20, y: Math.round(y * 20) / 20 }; updatePreview();
+}
+function drawBanner() {
+  const b = G.banner, a = clamp(Math.min(b.t * 3, (3.4 - b.t) * 2.5), 0, 1);
+  if (a <= 0) return;
+  ctx.save(); ctx.globalAlpha = a;
+  const w = Math.min(W - 40, 420), h = 96, x = W / 2 - w / 2, y = Hh * .3 - (1 - a) * 20;
+  ctx.translate(W / 2, y + h / 2); ctx.rotate(-.02); ctx.translate(-W / 2, -(y + h / 2));
+  panel(x, y, w, h, { fill: PAPER, r: 6 });
+  ctx.fillStyle = G.H.th.accent; ctx.fillRect(x, y + 10, 8, h - 20); ctx.fillRect(x + w - 8, y + 10, 8, h - 20);
+  const fs = fitSize(b.title, w - 40, 34, FH); cutText(b.title, W / 2, y + 50, fs, INK, G.H.th.accent);
+  txt(b.sub, W / 2, y + 78, FU(14, 700), 'rgba(43,42,34,.75)', 'center');
+  ctx.restore();
+}
+function scoreCell(x, y, w, h, sc, par) {
+  if (!sc) { txt('·', x + w / 2, y + h / 2 + 5, FU(14, 700), 'rgba(43,42,34,.3)', 'center'); return; }
+  const d = sc - par, cx = x + w / 2, cy = y + h / 2, r = Math.min(w, h) * .36;
+  ctx.strokeStyle = d < 0 ? LEAF : CORAL; ctx.lineWidth = 1.6;
+  if (d < 0) { ctx.beginPath(); ctx.arc(cx, cy, r, 0, TAU); ctx.stroke(); if (d < -1) { ctx.beginPath(); ctx.arc(cx, cy, r + 3, 0, TAU); ctx.stroke(); } }
+  if (d > 0) { ctx.strokeRect(cx - r, cy - r, r * 2, r * 2); if (d > 1) ctx.strokeRect(cx - r - 3, cy - r - 3, r * 2 + 6, r * 2 + 6); }
+  txt('' + sc, cx, cy + 5, FU(14, 800), d < 0 ? LEAF : d > 0 ? CORAL : INK, 'center');
+}
+function scorecard(x, y, w, ci, scores) {
+  const C = COURSES[ci], n = C.holes.length, lw = 46, cw = (w - lw - 44) / n, rh = 28;
+  ctx.fillStyle = 'rgba(43,42,34,.06)'; ctx.fillRect(x, y, w, rh);
+  txt('Hole', x + 6, y + 19, FU(11, 800), 'rgba(43,42,34,.6)'); txt('Par', x + 6, y + rh + 19, FU(11, 800), 'rgba(43,42,34,.6)'); txt('You', x + 6, y + rh * 2 + 19, FU(11, 800), 'rgba(43,42,34,.6)');
+  let tp = 0, ts = 0;
+  for (let i = 0; i < n; i++) {
+    const cx = x + lw + i * cw;
+    txt('' + (i + 1), cx + cw / 2, y + 19, FU(12, 800), INK, 'center');
+    txt('' + C.holes[i].par, cx + cw / 2, y + rh + 19, FU(12, 600), 'rgba(43,42,34,.75)', 'center');
+    scoreCell(cx, y + rh * 2, cw, rh, scores[i], C.holes[i].par);
+    tp += C.holes[i].par; if (scores[i]) ts += scores[i];
+  }
+  const tx = x + w - 44;
+  txt('Tot', tx + 22, y + 19, FU(11, 800), 'rgba(43,42,34,.6)', 'center'); txt('' + tp, tx + 22, y + rh + 19, FU(12, 700), INK, 'center'); txt(ts ? '' + ts : '–', tx + 22, y + rh * 2 + 19, FU(14, 800), INK, 'center');
+  ctx.strokeStyle = 'rgba(43,42,34,.15)'; ctx.lineWidth = 1; for (let r = 1; r < 3; r++) { ctx.beginPath(); ctx.moveTo(x, y + rh * r); ctx.lineTo(x + w, y + rh * r); ctx.stroke(); }
+  return rh * 3;
+}
+function drawCard() {
+  const R = G.result; if (!R) return;
+  ctx.fillStyle = 'rgba(30,20,10,.38)'; ctx.fillRect(0, 0, W, Hh);
+  const w = Math.min(W - 24, 440), x = W / 2 - w / 2, extra = R.unlocks.length * 24, h = 392 + extra, y = Math.max(16, Hh / 2 - h / 2 - 10);
+  panel(x, y, w, h, { fill: PAPER, r: 16 });
+  const d = R.strokes - R.par, col = R.name === 'Picked up' ? '#8a7d6a' : d < 0 || R.ace ? LEAF : d === 0 ? SKY : CORAL;
+  const k = R.t < .3 ? 1.6 - ease(R.t / .3) * .6 : 1;
+  ctx.save(); ctx.translate(W / 2, y + 62); ctx.rotate(-.06); ctx.scale(k, k);
+  const fs = fitSize(R.name, w - 70, 42, FH); ctx.font = FH(fs); const tw = ctx.measureText(R.name).width + 36;
+  ctx.strokeStyle = col; ctx.lineWidth = 3; rr(-tw / 2, -fs * .85, tw, fs * 1.25, 8); ctx.stroke();
+  cutText(R.name, 0, fs * .2, fs, col, shade(col, .45));
+  ctx.restore();
+  txt(`Hole ${G.hi + 1}  ·  ${G.H.name}  ·  Par ${R.par}`, W / 2, y + 120, FU(14, 700), 'rgba(43,42,34,.8)', 'center');
+  txt(`${R.strokes} strokes  ·  ${G.puttsThis} putt${G.puttsThis === 1 ? '' : 's'}`, W / 2, y + 142, FU(14, 700), 'rgba(43,42,34,.8)', 'center');
+  for (let i = 0; i < 3; i++) { const on = i < R.stars, pop = clamp((R.t - .35 - i * .18) * 5, 0, 1), sx = W / 2 + (i - 1) * 46; const r = 17 * (on ? (pop < 1 ? .6 + pop * .55 : 1) : 1); starShape(sx + 2, y + 182 + 3, r, 'rgba(40,26,14,.25)'); starShape(sx, y + 182, r, on && pop > 0 ? GOLD : '#e6dbc2', on && pop > 0 ? '#b7801c' : 'rgba(43,42,34,.2)'); }
+  if (R.newStars > 0) txt(`+${R.newStars} new star${R.newStars > 1 ? 's' : ''}`, W / 2, y + 220, FU(12.5, 800), '#b7801c', 'center');
+  scorecard(x + 16, y + 234, w - 32, G.ci, G.scores);
+  R.unlocks.forEach((u, i) => txt('✦ ' + u, W / 2, y + 338 + i * 24, FU(14, 800), '#b7801c', 'center'));
+  const last = G.hi + 1 >= COURSES[G.ci].holes.length;
+  button('next', x + 20, y + h - 66, w - 40, 50, last ? 'See results' : 'Next hole', { color: G.H.th.accent, size: 20, head: true }, nextHole);
+}
+function drawPause() {
+  ctx.fillStyle = 'rgba(30,20,10,.45)'; ctx.fillRect(0, 0, W, Hh);
+  const w = Math.min(W - 40, 340), h = 360, x = W / 2 - w / 2, y = Hh / 2 - h / 2;
+  panel(x, y, w, h, { r: 16 });
+  cutText('Paused', W / 2, y + 52, 34, INK, G.H.th.accent);
+  const bx = x + 24, bw = w - 48;
+  button('resume', bx, y + 76, bw, 50, 'Resume', { color: LEAF, size: 19, head: true }, () => { G.paused = false; AU.click(); });
+  button('phelp', bx, y + 138, bw, 44, 'How to play', { color: '#efe3c8', tcol: INK, size: 16, icon: 'help' }, () => { G.help = true; AU.click(); });
+  const hw = (bw - 12) / 2;
+  button('psnd', bx, y + 194, hw, 44, SV.sound ? 'Sound' : 'Muted', { color: '#efe3c8', tcol: INK, size: 15, icon: SV.sound ? 'sound' : 'mute' }, toggleSound);
+  button('pmus', bx + hw + 12, y + 194, hw, 44, SV.music ? 'Music' : 'Quiet', { color: '#efe3c8', tcol: INK, size: 15, icon: SV.music ? 'music' : 'nomusic' }, toggleMusic);
+  button('quit', bx, y + 254, bw, 44, 'Save and quit', { color: CORAL, size: 16, icon: 'home' }, () => { G.paused = false; G.screen = 'title'; AU.setScene('menu'); AU.click(); });
+  txt('Your round is saved at the start of this hole.', W / 2, y + h - 24, FU(11.5, 600), 'rgba(43,42,34,.6)', 'center');
+}
+function toggleSound() { SV.sound = !SV.sound; AU.setSound(SV.sound); save(); AU.click(); }
+function toggleMusic() { SV.music = !SV.music; AU.setMusic(SV.music); save(); AU.click(); }
+const HELP = [
+  ['Aim', 'Drag on the course to aim. The dotted arc shows a full-power shot with no wind. Arrow keys work too.'],
+  ['Swing', 'Tap SWING. Tap again to set power, then tap when the needle comes back to the green notch. Early pulls left, late pushes right.'],
+  ['Clubs and spin', 'Use the arrows by the club name, or Up and Down. Backspin stops the ball, topspin runs it out, draw and fade curve it.'],
+  ['Wind and greens', 'Wind pushes the ball in the air. Little arrows on the green show which way putts roll.'],
+  ['Hazards', 'Water and ravines cost a stroke and you drop nearby. Out of bounds sends you back.'],
+  ['Stars', 'Birdie earns 3 stars, par 2, bogey 1. Stars open new courses and new balls.'],
+];
+function drawHelp() {
+  ctx.fillStyle = 'rgba(30,20,10,.5)'; ctx.fillRect(0, 0, W, Hh);
+  const w = Math.min(W - 24, 480), x = W / 2 - w / 2;
+  const lines = HELP.map(([hd, body]) => [hd, wrap(body, w - 52, FU(14, 600))]);
+  const h = 136 + lines.reduce((a, l) => a + 30 + l[1].length * 19, 0), y = Math.max(12, Hh / 2 - h / 2);
+  panel(x, y, w, h, { r: 16 });
+  cutText('How to play', W / 2, y + 46, 30, INK, CORAL);
+  let yy = y + 82;
+  for (const [hd, ls] of lines) { txt(hd, x + 26, yy, FU(14, 800), CORAL); yy += 19; for (const l of ls) { txt(l, x + 26, yy, FU(14, 600), INK); yy += 19; } yy += 11; }
+  button('gotit', x + 24, y + h - 58, w - 48, 44, 'Got it', { color: LEAF, size: 18, head: true }, () => { G.help = false; SV.helpSeen = true; save(); AU.click(); });
+}
+
+/* ---------- menu screens ---------- */
+function topBar(title, back) {
+  button('back', 12, 12, 44, 44, '', { icon: 'back', color: PAPER, tcol: INK, r: 22 }, back);
+  const fs = fitSize(title, W - 200, 30, FH); cutText(title, W / 2, 46, fs, INK, CORAL);
+  const st = '★ ' + totalStars(); ctx.font = FU(15, 800); const sw = ctx.measureText(st).width + 26;
+  panel(W - 12 - sw, 16, sw, 36, { fill: '#fff8ea', r: 18, dx: 2, dy: 3 }); txt(st, W - 12 - sw / 2, 39, FU(15, 800), '#b7801c', 'center');
+}
+function paperBg(col = '#efe5cd') { ctx.fillStyle = col; ctx.fillRect(0, 0, W, Hh); grainFill(0, 0, W, Hh, .6); }
+function drawTitle() {
+  drawScene('meadow', 0, 0, W, Hh, G.t, true);
+  const ts = Math.min(W * .17, 104), ty = Hh * .2;
+  cutText('Paper', W / 2, ty, ts, CORAL, '#fff8ea');
+  cutText('Fairways', W / 2, ty + ts * .92, ts, LEAF, '#fff8ea');
+  ctx.font = FU(15, 700); const sub = 'A cut-paper golf tour'; const sw = ctx.measureText(sub).width + 34;
+  panel(W / 2 - sw / 2, ty + ts * 1.15, sw, 32, { fill: '#fff8ea', r: 16, dx: 2, dy: 3 }); txt(sub, W / 2, ty + ts * 1.15 + 21, FU(15, 700), INK, 'center');
+  const bw = Math.min(300, W - 60), bx = W / 2 - bw / 2; let by = Math.max(ty + ts * 1.15 + 60, Hh * .56);
+  if (SV.round && SV.round.hi < COURSES[SV.round.ci].holes.length) {
+    const r = SV.round;
+    button('cont', bx, by, bw, 58, `Continue · Hole ${r.hi + 1}`, { color: LEAF, size: 20, head: true }, () => { AU.click(); startRound(r.ci, r); if (!SV.helpSeen) G.help = true; });
+    by += 70;
+    button('play', bx, by, bw, 52, 'New round', { color: CORAL, size: 19, head: true }, () => { AU.click(); G.screen = 'courses'; });
+  } else button('play', bx, by, bw, 60, 'Play', { color: CORAL, size: 24, head: true }, () => { AU.click(); G.screen = 'courses'; });
+  by += 66;
+  const hw = (bw - 12) / 2;
+  button('locker', bx, by, hw, 46, 'Balls', { color: PAPER, tcol: INK, size: 16, icon: 'ball' }, () => { AU.click(); G.screen = 'locker'; });
+  button('help', bx + hw + 12, by, hw, 46, 'Help', { color: PAPER, tcol: INK, size: 16, icon: 'help' }, () => { AU.click(); G.screen = 'helpScreen'; });
+  button('snd', 14, Hh - 58, 44, 44, '', { icon: SV.sound ? 'sound' : 'mute', color: PAPER, tcol: INK, r: 22 }, toggleSound);
+  button('mus', 66, Hh - 58, 44, 44, '', { icon: SV.music ? 'music' : 'nomusic', color: PAPER, tcol: INK, r: 22 }, toggleMusic);
+  const st = '★ ' + totalStars() + ' / 54'; ctx.font = FU(15, 800); const stw = ctx.measureText(st).width + 26;
+  panel(W - 14 - stw, Hh - 54, stw, 36, { fill: '#fff8ea', r: 18, dx: 2, dy: 3 }); txt(st, W - 14 - stw / 2, Hh - 31, FU(15, 800), '#b7801c', 'center');
+}
+function drawCourses() {
+  paperBg();
+  topBar('Choose a course', () => { AU.click(); G.screen = 'title'; });
+  const wide = W >= 760, gap = 16, top = 76;
+  const n = COURSES.length;
+  let cw, ch;
+  if (wide) { cw = Math.min(340, (W - 48 - gap * (n - 1)) / n); ch = Math.min(Hh - top - 30, cw * .5 + 150); }
+  else { cw = Math.min(W - 28, 480); ch = clamp((Hh - top - 20 - gap * (n - 1)) / n, 150, 260); }
+  const tot = wide ? cw * n + gap * (n - 1) : cw, x0 = W / 2 - tot / 2;
+  COURSES.forEach((C, ci) => {
+    const x = wide ? x0 + ci * (cw + gap) : x0, y = wide ? Math.max(top + 10, (Hh - ch) / 2) : top + ci * (ch + gap), open = courseOpen(ci);
+    const p = G.pressed === 'course' + ci;
+    const ox = p ? 2 : 0, oy = p ? 3 : 0;
+    panel(x + ox, y + oy, cw, ch, { fill: '#fff8ea', r: 14 });
+    const artH = wide ? cw * .5 : ch * .5, ax = x + ox + 8, ay = y + oy + 8, aw = cw - 16;
+    ctx.save(); rr(ax, ay, aw, artH, 10); ctx.clip(); drawScene(C.id, ax, ay, aw, artH, G.t + ci * 7, false); ctx.restore();
+    const tx = x + ox + 16; let ty = ay + artH + 28;
+    txt(C.name, tx, ty, FH(fitSize(C.name, cw - 120, 22, FH)), INK);
+    const cs = courseStars(ci); txt(`★ ${cs}/18`, x + ox + cw - 16, ty, FU(14, 800), '#b7801c', 'right');
+    ty += 20;
+    const lines = wrap(C.blurb, cw - 32, FU(13, 600));
+    const maxL = wide ? 3 : (ch - artH - 74 > 34 ? 2 : 1);
+    lines.slice(0, maxL).forEach((l, i) => txt(l, tx, ty + i * 17, FU(13, 600), 'rgba(43,42,34,.75)'));
+    const best = SV.best[C.id], par = coursePar(ci);
+    txt(`6 holes · Par ${par}${best ? ` · Best ${best} (${fmtPar(best - par)})` : ''}`, tx, y + oy + ch - 14, FU(12.5, 800), INK);
+    if (!open) {
+      ctx.fillStyle = 'rgba(239,229,205,.55)'; rr(x + ox, y + oy, cw, ch, 14); ctx.fill();
+      const lx = x + ox + cw / 2, ly = ay + artH / 2; ctx.font = FU(15, 800); const lw = Math.max(ctx.measureText(`Collect ${C.need} ★ to open`).width + 36, 150);
+      panel(lx - lw / 2, ly - 44, lw, 88, { fill: '#fff8ea', r: 12 });
+      icon('lock', lx, ly - 20, 26, INK);
+      txt(`Collect ${C.need} ★ to open`, lx, ly + 12, FU(15, 800), INK, 'center');
+      txt(`You have ${totalStars()}`, lx, ly + 32, FU(12.5, 600), 'rgba(43,42,34,.7)', 'center');
+    } else G.btns.push({ id: 'course' + ci, x, y, w: cw, h: ch, fn: () => { AU.click(); startRound(ci); if (!SV.helpSeen) G.help = true; } });
+  });
+}
+function drawLocker() {
+  paperBg();
+  topBar('Ball locker', () => { AU.click(); G.screen = 'title'; });
+  const cols = W >= 700 ? 4 : 2, cw = Math.min(170, (W - 40) / cols), ch = 150, gap = 12, tw = cols * cw + (cols - 1) * gap, x0 = W / 2 - tw / 2, y0 = 84;
+  SKINS.forEach((k, i) => {
+    const x = x0 + (i % cols) * (cw + gap), y = y0 + Math.floor(i / cols) * (ch + gap), open = skinOpen(k), on = skinOf().id === k.id;
+    panel(x, y, cw, ch, { fill: on ? '#fff3c9' : '#fff8ea', r: 14 });
+    if (on) { ctx.strokeStyle = GOLD; ctx.lineWidth = 3; rr(x + 3, y + 3, cw - 6, ch - 6, 12); ctx.stroke(); }
+    ctx.save(); ctx.globalAlpha = open ? 1 : .35; drawBall(x + cw / 2, y + 52, 26, k); ctx.restore();
+    txt(k.name, x + cw / 2, y + 104, FH(fitSize(k.name, cw - 16, 17, FH)), INK, 'center');
+    const req = on ? 'In your bag' : open ? 'Tap to use' : k.ace ? 'Make a hole in one' : `Needs ${k.need} ★`;
+    txt(req, x + cw / 2, y + 126, FU(12.5, 700), on ? '#b7801c' : 'rgba(43,42,34,.7)', 'center');
+    if (!open) icon('lock', x + cw - 22, y + 22, 18, 'rgba(43,42,34,.6)');
+    if (open && !on) G.btns.push({ id: 'skin' + i, x, y, w: cw, h: ch, fn: () => { SV.skin = k.id; save(); AU.click(); } });
+  });
+}
+function drawHelpScreen() {
+  drawScene('meadow', 0, 0, W, Hh, G.t, true);
+  drawHelp();
+}
+function drawFinal() {
+  const F = G.final, C = COURSES[G.ci];
+  drawScene(C.id, 0, 0, W, Hh, G.t, true);
+  ctx.fillStyle = 'rgba(30,20,10,.25)'; ctx.fillRect(0, 0, W, Hh);
+  const w = Math.min(W - 24, 460), h = 470, x = W / 2 - w / 2, y = Math.max(12, Hh / 2 - h / 2);
+  panel(x, y, w, h, { r: 16 });
+  txt('ROUND COMPLETE', W / 2, y + 34, FU(12, 800), CORAL, 'center');
+  cutText(C.name, W / 2, y + 70, fitSize(C.name, w - 40, 30, FH), INK, THEMES[C.id].accent);
+  const d = F.tot - F.par;
+  cutText('' + F.tot, W / 2 - 40, y + 150, 64, INK, '#d8c9a6');
+  txt(fmtPar(d), W / 2 + 40, y + 132, FH(34), d < 0 ? LEAF : d > 0 ? CORAL : SKY, 'center');
+  txt('to par', W / 2 + 40, y + 152, FU(12, 700), 'rgba(43,42,34,.6)', 'center');
+  txt(F.isBest ? (F.prev ? `New course record! Old best ${F.prev}` : 'First round on record!') : `Course record: ${SV.best[C.id]}`, W / 2, y + 186, FU(14, 800), F.isBest ? '#b7801c' : 'rgba(43,42,34,.75)', 'center');
+  txt(`★ ${F.stars}/18 stars on this course · ${totalStars()} in all`, W / 2, y + 210, FU(13, 700), 'rgba(43,42,34,.75)', 'center');
+  scorecard(x + 16, y + 230, w - 32, G.ci, G.scores);
+  const next = COURSES.findIndex((c, i) => !courseOpen(i));
+  if (next >= 0) txt(`${COURSES[next].name} opens at ${COURSES[next].need} ★`, W / 2, y + 336, FU(13, 700), 'rgba(43,42,34,.7)', 'center');
+  const bw = (w - 52) / 2;
+  button('again', x + 20, y + h - 120, w - 40, 48, 'Play again', { color: LEAF, size: 19, head: true }, () => { AU.click(); startRound(G.ci); });
+  button('fcourses', x + 20, y + h - 62, bw, 44, 'Courses', { color: CORAL, size: 16 }, () => { AU.click(); G.screen = 'courses'; });
+  button('fhome', x + 32 + bw, y + h - 62, bw, 44, 'Home', { color: PAPER, tcol: INK, size: 16, icon: 'home' }, () => { AU.click(); G.screen = 'title'; });
+}
+
+/* ---------- frame ---------- */
+function draw() {
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+  G.btns = [];
+  if (G.screen === 'title') drawTitle();
+  else if (G.screen === 'courses') drawCourses();
+  else if (G.screen === 'locker') drawLocker();
+  else if (G.screen === 'helpScreen') { drawScene('meadow', 0, 0, W, Hh, G.t, true); G.btns = []; drawHelpOverlayScreen(); }
+  else if (G.screen === 'final') drawFinal();
+  else if (G.screen === 'play') {
+    drawWorld();
+    if (G.phase !== 'card') drawHUD();
+    if (G.phase === 'card') drawCard();
+    if (G.paused) { G.btns = []; drawPause(); }
+    if (G.help) { G.btns = []; drawHelp(); }
+  }
+}
+function drawHelpOverlayScreen() {
+  const keep = G.help; G.help = true; drawHelp(); G.help = keep;
+  const b = G.btns.find(b => b.id === 'gotit'); if (b) b.fn = () => { SV.helpSeen = true; save(); AU.click(); G.screen = 'title'; };
+}
+
+/* ---------- input ---------- */
+function ptPos(e) { const r = cv.getBoundingClientRect(); return [e.clientX - r.left, e.clientY - r.top]; }
+function aimAt(sx, sy) { const [wx, wy] = s2w(sx, sy), B = G.ball; if (hyp(wx - B.x, wy - B.y) < .8) return; G.aim = Math.atan2(wx - B.x, wy - B.y); updatePreview(); }
+function onDown(e) {
+  AU.init(); AU.setSound(SV.sound); AU.setMusic(SV.music);
+  const [x, y] = ptPos(e); G.ptr = { x, y };
+  const b = hitBtn(x, y), playing = G.screen === 'play' && !G.paused && !G.help;
+  if (playing && G.phase === 'meter') { if (b && b.id === 'pause') { G.pressed = 'pause'; return; } meterTap(); return; }
+  if (b) { G.pressed = b.id; if (b.down) { b.fn(); G.pressed = null; } return; }
+  if (!playing) return;
+  if (G.spinOpen) { G.spinOpen = false; return; }
+  if (G.phase === 'aim') { G.dragAim = true; aimAt(x, y); }
+  else if (G.phase === 'fly') G.holdFast = true;
+  else if (G.phase === 'intro') { G.phase = 'aim'; if (G.banner) G.banner.t = Math.max(G.banner.t, 3); }
+}
+function onMove(e) {
+  if (!G.ptr) return; const [x, y] = ptPos(e); G.ptr.x = x; G.ptr.y = y;
+  if (G.dragAim && G.phase === 'aim') aimAt(x, y);
+  if (G.spinDrag) setSpinFrom(x, y);
+}
+function onUp(e) {
+  AU.init();
+  const [x, y] = ptPos(e), b = hitBtn(x, y);
+  if (G.pressed && b && b.id === G.pressed) b.fn();
+  G.pressed = null; G.dragAim = false; G.holdFast = false; G.spinDrag = false; G.ptr = null;
+}
+const SPIN_PRESETS = [{ x: 0, y: 0 }, { x: 0, y: -.8 }, { x: 0, y: .8 }, { x: -.8, y: 0 }, { x: .8, y: 0 }];
+function onKey(e, down) {
+  const k = e.key;
+  if (down) { AU.init(); AU.setSound(SV.sound); AU.setMusic(SV.music); }
+  const act = k === ' ' || k === 'Enter';
+  if (['ArrowLeft', 'ArrowRight', 'ArrowUp', 'ArrowDown', ' '].includes(k)) e.preventDefault();
+  if (!down) { if (k === 'ArrowLeft' || k === 'ArrowRight' || k === 'a' || k === 'd') G.keyAim = 0; if (k === 'Shift') G.keyFine = false; if (k === ' ') G.holdFast = false; return; }
+  if (k === 'Shift') G.keyFine = true;
+  if (G.screen === 'title') { if (act && !e.repeat) { const b = G.btns.find(b => b.id === 'cont' || b.id === 'play'); b && b.fn(); } return; }
+  if (G.screen === 'helpScreen') { if (act || k === 'Escape') { SV.helpSeen = true; save(); G.screen = 'title'; } return; }
+  if (G.screen === 'courses' || G.screen === 'locker') { if (k === 'Escape' || k === 'Backspace') G.screen = 'title'; if (G.screen === 'courses' && /^[1-3]$/.test(k) && courseOpen(+k - 1)) startRound(+k - 1); return; }
+  if (G.screen === 'final') { if (act && !e.repeat) startRound(G.ci); if (k === 'Escape') G.screen = 'title'; return; }
+  if (G.screen !== 'play') return;
+  if (G.help) { if (act || k === 'Escape') { G.help = false; SV.helpSeen = true; save(); } return; }
+  if (k === 'Escape' || k === 'p' || k === 'P') { if (G.spinOpen) G.spinOpen = false; else G.paused = !G.paused; return; }
+  if (G.paused) { if (act) G.paused = false; return; }
+  if (G.phase === 'intro' && act) { G.phase = 'aim'; if (G.banner) G.banner.t = 3; return; }
+  if (G.phase === 'aim') {
+    if (k === 'ArrowLeft' || k === 'a') G.keyAim = -1;
+    if (k === 'ArrowRight' || k === 'd') G.keyAim = 1;
+    if (k === 'ArrowUp' || k === 'w') changeClub(-1);
+    if (k === 'ArrowDown' || k === 's') changeClub(1);
+    if ((k === 'q' || k === 'Q') && !CLUBS[G.club].putt) { const i = SPIN_PRESETS.findIndex(p => p.x === G.spin.x && p.y === G.spin.y); G.spin = { ...SPIN_PRESETS[(i + 1) % SPIN_PRESETS.length] }; updatePreview(); AU.click(); }
+    if (k === 'm' || k === 'M') G.mapView = !G.mapView;
+    if (act && !e.repeat) startMeter();
+    return;
+  }
+  if (G.phase === 'meter' && act && !e.repeat) { meterTap(); return; }
+  if (G.phase === 'fly' && k === ' ') G.holdFast = true;
+  if (G.phase === 'card' && act && !e.repeat) nextHole();
+}
+function resize() {
+  W = window.innerWidth; Hh = window.innerHeight; DPR = Math.min(2, window.devicePixelRatio || 1);
+  cv.width = Math.round(W * DPR); cv.height = Math.round(Hh * DPR); cv.style.width = W + 'px'; cv.style.height = Hh + 'px';
+}
+let lastT = 0;
+function frame(ts) {
+  const dt = Math.min(.05, Math.max(0, (ts - lastT) / 1000)); lastT = ts;
+  update(dt); AU.music(); draw();
+  requestAnimationFrame(frame);
+}
+function boot() {
+  cv = document.getElementById('game'); ctx = cv.getContext('2d');
+  calibrate(); AU.soundOn = SV.sound; AU.musicOn = SV.music;
+  resize(); window.addEventListener('resize', resize);
+  cv.addEventListener('pointerdown', e => { e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (_) { } onDown(e); });
+  cv.addEventListener('pointermove', onMove);
+  cv.addEventListener('pointerup', onUp); cv.addEventListener('pointercancel', onUp);
+  window.addEventListener('keydown', e => onKey(e, true)); window.addEventListener('keyup', e => onKey(e, false));
+  PA.onVis( () => { if (PA.hidden) { if (G.screen === 'play' && G.phase !== 'card') G.paused = true; AU.suspend(); } else AU.resume(); });
+  window.addEventListener('blur', () => { G.keyAim = 0; G.holdFast = false; });
+  requestAnimationFrame(t => { lastT = t; requestAnimationFrame(frame); });
+}
+window.PF = { G, get SV() { return SV; }, startRound, startHole, update, draw, buildHole, renderHoleArt, simShot, CLUBS, COURSES, S, surfAt, autoSetup, startMeter, meterTap, fire, nextHole, finishHole, resize, boot, setCtx: (c, k, w, h, d) => { cv = c; ctx = k; W = w; Hh = h; DPR = d; } };
+if (!window.__PF_TEST) { if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot); else boot(); }
+
+
+});
+</script>
+</body>
+</html>

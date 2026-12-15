@@ -12,3 +12,7 @@ Six original HTML5 browser games, each drawn in its own art style. Every game is
 | [Paper Fairways](paper-fairways/) | Golf: 3 courses, 18 holes, wind, spin, slopes, stars and unlocks | Cut-paper diorama |
 
 Open `index.html` at the top for the launcher. Sound is made live with Web Audio, all art is drawn in code, and progress saves in the browser.
+
+## YouTube Playables
+
+The `playables/` folder has a Playables-ready build and upload zip for each game, with a checklist of the requirements. See `playables/README.md`.

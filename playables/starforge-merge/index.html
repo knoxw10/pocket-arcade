@@ -1,0 +1,437 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<script src="https://www.youtube.com/game_api/v1"></script>
+<script>
+// Pocket Arcade bridge to the YouTube Playables SDK. Loaded right after the SDK and before game code.
+(function(){
+ 'use strict';
+ const sdk=typeof ytgame!=='undefined'?ytgame:null,yt=!!(sdk&&sdk.IN_PLAYABLES_ENV);
+ const T=window.setTimeout.bind(window),RAF=window.requestAnimationFrame.bind(window);
+ const PA=window.PA={yt,paused:false,hidden:false,audio:true,ctxs:[],ready:false};
+ if(yt)document.documentElement.classList.add('pa-yt');
+ // ---- storage: one cloud save blob holds every key the game writes
+ let data={},canSave=false,dirty=false,saving=false,lastSave=0,timer=0;
+ PA.store={getItem:k=>Object.prototype.hasOwnProperty.call(data,k)?data[k]:null,
+  setItem:(k,v)=>{data[k]=String(v);dirty=true;schedule()},removeItem:k=>{delete data[k];dirty=true;schedule()}};
+ function schedule(){if(!canSave||timer)return;const wait=Math.max(800,4000-(Date.now()-lastSave));timer=T(()=>{timer=0;flush()},wait)}
+ function flush(){if(!canSave||!dirty)return Promise.resolve();if(saving){dirty=true;return Promise.resolve()}dirty=false;saving=true;lastSave=Date.now();
+  return sdk.game.saveData(JSON.stringify({v:1,d:data})).catch(()=>{dirty=true}).then(()=>{saving=false;if(dirty)schedule()})}
+ PA.flush=flush;
+ // ---- audio: every AudioContext the game makes goes through a gain we control
+ const RealAC=window.AudioContext||window.webkitAudioContext;
+ if(yt&&RealAC){const Wrapped=function(o){const c=o?new RealAC(o):new RealAC(),g=c.createGain();g.gain.value=PA.audio?1:0;g.connect(c.destination);
+   Object.defineProperty(c,'destination',{get:()=>g});PA.ctxs.push({c,g});return c};window.AudioContext=Wrapped;window.webkitAudioContext=Wrapped}
+ function setAudio(on){PA.audio=!!on;for(const a of PA.ctxs){try{a.g.gain.value=PA.audio?1:0}catch(e){}}}
+ // ---- pause: hold frames, timers and input until resume
+ const heldFrames=[],heldTimers=[],visHandlers=[];
+ PA.onVis=(fn)=>{visHandlers.push(fn)};
+ if(yt){
+  window.requestAnimationFrame=cb=>{if(PA.paused){heldFrames.push(cb);return 0}return RAF(t=>{if(PA.paused)heldFrames.push(cb);else cb(t)})};
+  window.setTimeout=(fn,ms,...a)=>T(function run(){if(PA.paused)heldTimers.push(run);else if(typeof fn==='function')fn(...a)},ms);
+  const block=e=>{if(PA.paused)e.stopImmediatePropagation()};
+  for(const t of['pointerdown','pointermove','pointerup','mousedown','mousemove','mouseup','touchstart','touchmove','touchend','click','keydown','keyup','wheel'])window.addEventListener(t,block,true);
+ }
+ function pause(){if(PA.paused)return;PA.hidden=true;for(const f of visHandlers){try{f()}catch(e){}}PA.paused=true;
+  for(const a of PA.ctxs){try{if(a.c.state==='running')a.c.suspend()}catch(e){}}dirty=dirty||!!Object.keys(data).length;flush()}
+ function resume(){if(!PA.paused)return;PA.paused=false;PA.hidden=false;
+  heldFrames.splice(0).forEach(cb=>RAF(cb));heldTimers.splice(0).forEach(fn=>T(fn,0));for(const f of visHandlers){try{f()}catch(e){}}}
+ // ---- boot: splash, cloud load, start the game, then tell YouTube it is ready
+ PA.boot=function(start){
+  const splash=document.getElementById('pa-load');
+  const go=()=>{try{start()}finally{RAF(()=>RAF(()=>{if(splash)splash.remove();PA.ready=true;if(yt){try{sdk.game.gameReady()}catch(e){}}}))}};
+  if(!yt){go();return}
+  try{sdk.game.firstFrameReady()}catch(e){}
+  try{setAudio(sdk.system.isAudioEnabled());sdk.system.onAudioEnabledChange(setAudio);sdk.system.onPause(pause);sdk.system.onResume(resume)}catch(e){}
+  const load=n=>sdk.game.loadData().then(s=>{if(s){try{const o=JSON.parse(s);if(o&&o.d&&typeof o.d==='object')data=o.d}catch(e){}}canSave=true},
+   err=>n>0?new Promise(r=>T(r,600)).then(()=>load(n-1)):null);
+  load(2).then(go,go);
+ };
+})();
+</script>
+<style>#pa-load{position:fixed;inset:0;z-index:2147483647;background:#0b0820;color:#fff;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;font:700 22px system-ui,-apple-system,"Segoe UI",sans-serif;letter-spacing:2px;text-transform:uppercase}#pa-load i{width:34px;height:34px;border:4px solid rgba(255,255,255,.25);border-top-color:#fff;border-radius:50%;animation:pa-spin .8s linear infinite}#pa-load small{font-size:13px;opacity:.75;letter-spacing:3px}@keyframes pa-spin{to{transform:rotate(360deg)}}.pa-yt #bSnd,.pa-yt #bSound,.pa-yt #bSound2{display:none!important}</style>
+
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+<meta name="theme-color" content="#0b0820">
+<title>Starforge Merge</title>
+<meta name="claude:search" content="Starforge Merge is an original idle merge game. Summon glowing gems, drag two matching gems together to forge a rarer one, and earn coins every second. Buy upgrades, discover 24 gem types in the codex, catch star meteors for bonus income, and ascend for permanent Stardust boosts. An incremental clicker with a starry night look.">
+<style>
+:root{--ink:#0f1830;--ink2:#17244a;--plate:#1b2a52;--gold:#d8b25c;--gold2:#f2dc9b;--cream:#efe4c6;--dim:#9aa3bd}
+html,body{margin:0;height:100%;overflow:hidden;background:var(--ink);touch-action:none;user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;font-family:"Palatino Linotype","Book Antiqua",Palatino,Georgia,serif;color:var(--cream)}
+#c{position:fixed;inset:0;width:100vw;height:100vh;display:block}
+#bar{position:fixed;left:0;right:0;bottom:0;display:flex;gap:8px;justify-content:center;align-items:flex-end;padding:10px 10px calc(12px + env(safe-area-inset-bottom));z-index:3;pointer-events:none}
+#bar button{pointer-events:auto}
+button{font:inherit;font-weight:700;border-radius:0;cursor:pointer;color:var(--cream);transition:transform .08s,filter .15s;letter-spacing:.08em}
+button:active{transform:translateY(2px)}
+button:disabled{filter:saturate(.3) brightness(.65);cursor:default}
+svg.ico{width:26px;height:26px;display:block;margin:0 auto 2px;color:var(--gold)}
+.side{width:66px;height:66px;font-size:10px;background:var(--ink2);border:3px double var(--gold);outline:1px solid #0a1022;padding:4px 0 0;position:relative;font-variant:small-caps;letter-spacing:.06em}
+.side small{display:block;font-size:11px;color:var(--gold2)}
+.side.glow{animation:ping 1.1s steps(2) infinite}
+@keyframes ping{50%{background:#2a3a6a}}
+#summon{min-width:176px;height:76px;font-size:21px;color:var(--ink);background:var(--gold);border:3px double var(--ink);outline:2px solid var(--gold);outline-offset:-1px;box-shadow:0 4px 0 #8a6a2a;line-height:1.1;letter-spacing:.18em}
+#summon small{display:block;font-size:13px;font-weight:700;letter-spacing:.04em}
+.modal{position:fixed;inset:0;background:rgba(9,14,30,.86);display:flex;align-items:center;justify-content:center;z-index:6;padding:16px;box-sizing:border-box}
+.hidden{display:none!important}
+.panel{position:relative;background:var(--ink2);border:3px double var(--gold);outline:1px solid var(--gold);outline-offset:5px;padding:22px 18px 18px;width:min(520px,calc(100% - 16px));max-height:86vh;overflow-y:auto;text-align:center;animation:pop .22s}
+.panel:before,.panel:after{content:"";position:absolute;width:10px;height:10px;background:var(--gold);transform:rotate(45deg);top:-7px;left:calc(50% - 5px)}
+.panel:after{top:auto;bottom:-7px}
+@keyframes pop{from{transform:translateY(10px);opacity:0}}
+.panel h2{margin:0 0 6px;font-size:26px;font-weight:400;letter-spacing:.2em;text-transform:uppercase;color:var(--gold2)}
+.panel h2:after{content:"";display:block;width:120px;height:7px;margin:8px auto 0;background:radial-gradient(circle,var(--gold) 2.5px,transparent 3px) center/14px 7px no-repeat,linear-gradient(var(--gold),var(--gold)) center/120px 1px no-repeat}
+.panel p{color:var(--dim);margin:4px 0 14px;font-style:italic}
+.panel p b{color:var(--gold2);font-style:normal}
+.up{display:flex;align-items:center;gap:12px;border-top:1px solid rgba(216,178,92,.25);padding:10px 4px;text-align:left}
+.up:last-child{border-bottom:1px solid rgba(216,178,92,.25)}
+.up .ic{width:40px;height:40px;border:1px solid var(--gold);border-radius:50%;display:flex;align-items:center;justify-content:center;flex:none}
+.up .ic svg.ico{width:22px;height:22px;margin:0}
+.up .tx{flex:1}.up .tx b{display:block;font-size:16px;color:var(--cream)}.up .tx b small{color:var(--gold);font-weight:400;font-style:italic}.up .tx>small{color:var(--dim)}
+.up button{color:var(--ink);background:var(--gold);border:2px solid var(--ink);outline:1px solid var(--gold);padding:9px 10px;min-width:90px;font-size:14px}
+.close{margin-top:14px;background:transparent;border:1px solid var(--gold);padding:10px 28px;color:var(--gold2);font-variant:small-caps;font-size:16px}
+.big{color:var(--ink);background:var(--gold);border:3px double var(--ink);outline:2px solid var(--gold);outline-offset:-1px;padding:13px 34px;font-size:18px;margin:8px;letter-spacing:.2em;box-shadow:0 4px 0 #8a6a2a}
+.codex{display:grid;grid-template-columns:repeat(auto-fill,minmax(84px,1fr));gap:8px}
+.cx{border:1px solid rgba(216,178,92,.3);padding:6px 4px;font-size:12px;color:var(--cream);font-style:italic}
+.cx canvas{position:static;width:64px;height:64px;display:block;margin:0 auto}
+.cx.lock{opacity:.4}
+.cx .q{height:64px;display:flex;align-items:center;justify-content:center}
+.cx .q i{width:40px;height:40px;border:1px dashed var(--gold);border-radius:50%}
+h1.title{font-size:42px;font-weight:400;margin:4px 0 2px;letter-spacing:.28em;color:var(--gold2);text-indent:.28em}
+.sub1{font-size:12px;letter-spacing:.4em;color:var(--gold);text-transform:uppercase;margin-bottom:14px}
+.dust{color:#bcd7e6;font-weight:700}
+</style>
+</head>
+<body>
+<div id="pa-load"><b>Starforge Merge</b><i></i><small>Loading</small></div>
+<canvas id="c"></canvas>
+<div id="bar">
+  <button id="bUp" class="side"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 8h-4v9H9v-9H5z"/></svg><small>Upgrades</small></button>
+  <button id="bCodex" class="side"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h7a2 2 0 012 2v14a2 2 0 00-2-2H4zM20 4h-7a2 2 0 00-2 2v14a2 2 0 012-2h7z"/><path d="M7 8h2M15 8h2"/></svg><small>Codex</small></button>
+  <button id="summon">SUMMON<small id="sCost">5</small></button>
+  <button id="bAsc" class="side"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/></svg><small>Ascend</small></button>
+  <button id="bSnd" class="side"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9a4 4 0 010 6M18.5 6.5a8 8 0 010 11"/></svg><small id="sndL">Sound</small></button>
+</div>
+
+<div id="mUp" class="modal hidden"><div class="panel"><h2>Upgrades</h2><p>Coins: <b id="uCoins">0</b></p><div id="upList"></div><button class="close" data-close="mUp">Close</button></div></div>
+<div id="mCodex" class="modal hidden"><div class="panel"><h2>Gem Codex</h2><p id="cxNote">Merge two matching gems to discover the next one.</p><div id="cxGrid" class="codex"></div><button class="close" data-close="mCodex">Close</button></div></div>
+<div id="mAsc" class="modal hidden"><div class="panel"><h2>Ascend</h2><p id="ascTxt"></p><button id="bDoAsc" class="big">ASCEND</button><br><button class="close" data-close="mAsc">Not yet</button></div></div>
+<div id="mMsg" class="modal hidden"><div class="panel"><div id="msgArt"></div><h2 id="msgT"></h2><p id="msgB"></p><button id="msgOk" class="big">Onward</button></div></div>
+<div id="mStart" class="modal"><div class="panel"><h1 class="title">STARFORGE</h1><div class="sub1">A Celestial Atlas</div><p>Summon gems, drag matching ones together, and forge your way to the stars. Gems earn coins even while you plan your next merge.</p><button id="bStart" class="big">PLAY</button><p style="font-size:12px;opacity:.55;margin-top:14px">Drag to merge. Keyboard: arrows + Space to move gems, S to summon.</p></div></div>
+
+<script>PA.boot(function(){
+'use strict';
+const cv=document.getElementById('c'),ctx=cv.getContext('2d'),$=id=>document.getElementById(id);
+let VW=800,VH=600,DPR=1;
+const TAU=Math.PI*2,rand=(a,b)=>a+Math.random()*(b-a);
+// ---------- numbers
+const SUF=['','K','M','B','T','Qa','Qi','Sx','Sp','Oc','No','Dc'];
+function fmt(n){if(!isFinite(n))return'∞';if(n<1000)return n<10&&n%1?n.toFixed(1):String(Math.floor(n));let i=0;while(n>=1000&&i<SUF.length-1){n/=1000;i++}if(n>=1000)return n.toExponential(2);return(n<10?n.toFixed(2):n<100?n.toFixed(1):Math.floor(n))+SUF[i]}
+// ---------- gems
+const NAMES=['Ember','Frost','Moss','Dawn','Tide','Bloom','Volt','Dusk','Aurora','Nova','Prism','Comet','Nebula','Pulsar','Quasar','Eclipse','Zenith','Halcyon','Mythic','Celestial','Astral','Infinity','Genesis','Singularity'];
+const MAXT=NAMES.length;
+const hue=t=>[12,195,120,40,210,320,58,270,160,0,285,30,240,180,300,350,90,220,45,330,200,15,140,280][(t-1)%24];
+const COLS=5,BASE_ROWS=4,MAX_ROWS=7;
+// ---------- save
+const KEY='starforge.save.v1';
+const fresh=()=>({coins:8,summons:0,up:{tier:0,auto:0,amerge:0,boost:0,rows:0,lucky:0},stardust:0,best:1,disc:1,board:Array(COLS*MAX_ROWS).fill(0),last:Date.now(),asc:0,muted:false,started:false,total:0});
+let S=fresh();
+try{const d=JSON.parse(PA.store.getItem(KEY)||'null');if(d&&d.board){S=Object.assign(fresh(),d);S.up=Object.assign(fresh().up,d.up||{});if(S.board.length!==COLS*MAX_ROWS)S.board=fresh().board}}catch(e){}
+function persist(){S.last=Date.now();try{PA.store.setItem(KEY,JSON.stringify(S))}catch(e){}}
+const rows=()=>BASE_ROWS+S.up.rows;
+const cells=()=>COLS*rows();
+const mult=()=>Math.pow(1.35,S.up.boost)*(1+.12*S.stardust)*(rushT>0?3:1);
+const gemInc=t=>Math.pow(2.6,t-1);
+function incomePerSec(){let s=0;for(let i=0;i<cells();i++)if(S.board[i])s+=gemInc(S.board[i]);return s*mult()}
+const summonCost=()=>Math.ceil(5*Math.pow(2.4,S.up.tier)*Math.pow(1.055,S.summons));
+const UPS=[
+  {k:'tier',ic:'tier',name:'Forge Tier',d:l=>'Summon '+NAMES[l+1]+' gems instead of '+NAMES[l],cost:l=>600*Math.pow(45,l),max:14},
+  {k:'auto',ic:'auto',name:'Auto Forge',d:l=>'A free gem every '+autoInt(l+1).toFixed(1)+'s'+(l?' (now '+autoInt(l).toFixed(1)+'s)':''),cost:l=>60*Math.pow(3.6,l),max:18},
+  {k:'amerge',ic:'amerge',name:'Auto Merge',d:l=>'Merges a pair every '+amInt(l+1).toFixed(1)+'s'+(l?' (now '+amInt(l).toFixed(1)+'s)':''),cost:l=>400*Math.pow(4.8,l),max:16},
+  {k:'boost',ic:'boost',name:'Starlight',d:l=>'All income x1.35 (now x'+fmt(Math.pow(1.35,l))+')',cost:l=>300*Math.pow(8,l),max:40},
+  {k:'lucky',ic:'lucky',name:'Lucky Spark',d:l=>(l+1)*6+'% chance a summon is one tier higher',cost:l=>500*Math.pow(6,l),max:10},
+  {k:'rows',ic:'rows',name:'Bigger Forge',d:l=>'+1 row of gem slots',cost:l=>2000*Math.pow(60,l),max:MAX_ROWS-BASE_ROWS}
+];
+const autoInt=l=>l?Math.max(.6,10*Math.pow(.84,l-1)):0;
+const amInt=l=>l?Math.max(.5,8*Math.pow(.85,l-1)):0;
+// ---------- audio
+let actx=null,master=null,budget=0;
+function audioInit(){if(actx){if(actx.state==='suspended')actx.resume();return}try{const A=window.AudioContext||window.webkitAudioContext;actx=new A();master=actx.createGain();master.gain.value=S.muted?0:.5;master.connect(actx.destination)}catch(e){actx=null}}
+function tone(f,d,type,v,slide,delay,force){if(!actx||S.muted)return;if(!force){if(budget<=0)return;budget--}const t=actx.currentTime+(delay||0),o=actx.createOscillator(),g=actx.createGain();o.type=type||'sine';o.frequency.setValueAtTime(f,t);if(slide)o.frequency.exponentialRampToValueAtTime(f*slide,t+d);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(v,t+.01);g.gain.exponentialRampToValueAtTime(.0001,t+d);o.connect(g);g.connect(master);o.start(t);o.stop(t+d+.05)}
+const SCALE=[0,2,4,7,9,12,14,16,19,21,24,26,28,31,33,36];
+const nf=i=>261.63*Math.pow(2,SCALE[Math.min(SCALE.length-1,i)]/12);
+const SFX={
+  summon:()=>{tone(520,.12,'triangle',.12,1.8,0,true)},
+  pick:()=>tone(700,.05,'sine',.08,1.2),
+  drop:()=>tone(330,.07,'triangle',.08,.8),
+  merge:t=>{const f=nf(t);tone(f,.35,'sine',.16,1,0,true);tone(f*1.5,.3,'triangle',.08,1,.05,true);tone(f*2,.4,'sine',.06,1,.1,true)},
+  coin:()=>tone(1500+Math.random()*300,.04,'square',.02,1.4),
+  disc:()=>{[0,4,7,12,16,19].forEach((s,i)=>tone(392*Math.pow(2,s/12),.5,'triangle',.11,1,i*.08,true))},
+  err:()=>tone(160,.15,'square',.06,.8,0,true),
+  rush:()=>{for(let i=0;i<8;i++)tone(600+i*120,.12,'square',.05,1.2,i*.04,true)},
+  asc:()=>{for(let i=0;i<16;i++)tone(200*Math.pow(2,i/8),.6,'sine',.07,1,i*.06,true)}
+};
+let padT=0,padI=0;const CH=[[0,4,7],[-3,0,4],[-7,-3,0],[-5,-1,2]];
+function pad(dt){if(!actx||S.muted||actx.state!=='running')return;padT-=dt;if(padT>0)return;padT=4;const ch=CH[padI++%4];ch.forEach((s,i)=>{const f=196*Math.pow(2,s/12);tone(f,4.2,'sine',.035,1,i*.02,true);tone(f*2,3.5,'triangle',.008,1,.1,true)});
+  for(let i=0;i<4;i++)tone(784*Math.pow(2,ch[i%3]/12)*(i>2?2:1),.6,'sine',.02,1,.5+i*.9+Math.random()*.2,true)}
+function setMute(m){S.muted=m;if(master)master.gain.value=m?0:.5;$('sndL').textContent=m?'Muted':'Sound';persist()}
+// ---------- layout & sprites
+let L={cell:80,x0:0,y0:0,w:0,h:0};const spr={};
+function resize(){DPR=Math.min(window.devicePixelRatio||1,2);VW=window.innerWidth||800;VH=window.innerHeight||600;cv.width=Math.floor(VW*DPR);cv.height=Math.floor(VH*DPR);layout()}
+function layout(){const top=152,bottom=116,R=rows();const cell=Math.floor(Math.min((VW-48)/COLS,(VH-top-bottom)/R,118));L.cell=Math.max(40,cell);L.w=L.cell*COLS;L.h=L.cell*R;L.x0=Math.floor((VW-L.w)/2);L.y0=Math.floor(top+Math.max(0,(VH-top-bottom-L.h)/2));for(const k in spr)delete spr[k]}
+const ICO={up:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l7 8h-4v9H9v-9H5z"/></svg>',codex:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h7a2 2 0 012 2v14a2 2 0 00-2-2H4zM20 4h-7a2 2 0 00-2 2v14a2 2 0 012-2h7z"/><path d="M7 8h2M15 8h2"/></svg>',asc:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4M5 5l3 3M16 16l3 3M19 5l-3 3M8 16l-3 3"/></svg>',snd:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 9h4l5-4v14l-5-4H4z"/><path d="M16 9a4 4 0 010 6M18.5 6.5a8 8 0 010 11"/></svg>',tier:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 20l6-16 6 16M8.5 14h7"/></svg>',auto:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>',amerge:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 8h13l-3-3M20 16H7l3 3"/></svg>',boost:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z"/></svg>',lucky:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 6v12M6 12h12"/><circle cx="12" cy="12" r="3"/></svg>',rows:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="4" width="16" height="16"/><path d="M4 10h16M4 15h16M10 4v16M15 4v16"/></svg>',mis:'<svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3l2.5 6 6.5.5-5 4.2 1.6 6.3L12 16.6 6.4 20l1.6-6.3-5-4.2 6.5-.5z"/></svg>'};
+function gemPath(g,n,r,rot){g.beginPath();for(let i=0;i<n;i++){const a=rot+i/n*TAU;i?g.lineTo(Math.cos(a)*r,Math.sin(a)*r):g.moveTo(Math.cos(a)*r,Math.sin(a)*r)}g.closePath()}
+const GOLD='#d8b25c',GOLD2='#f2dc9b',INK='#0f1830',CREAM='#efe4c6',SERIF='"Palatino Linotype","Book Antiqua",Palatino,Georgia,serif';
+const TINT=['#c8553d','#2f8f8a','#7a9a5a','#d9a441','#4a6fa5','#b5577a','#6e4a8e','#7fa8b8','#b06a3b','#4f7a4a','#a33b4e','#3c5f8f'];
+const tint=t=>TINT[(t-1)%TINT.length];
+function shade(hex,f){const n=parseInt(hex.slice(1),16);let r=n>>16,g=(n>>8)&255,b=n&255;r=Math.round(r*f);g=Math.round(g*f);b=Math.round(b*f);return'rgb('+Math.min(255,r)+','+Math.min(255,g)+','+Math.min(255,b)+')'}
+const roman=n=>{const v=[[10,'X'],[9,'IX'],[5,'V'],[4,'IV'],[1,'I']];let s='';for(const[a,b]of v)while(n>=a){s+=b;n-=a}return s};
+function motif(g,k,r){g.strokeStyle=GOLD2;g.fillStyle=GOLD2;g.lineWidth=Math.max(1.2,r*.07);g.lineCap='round';g.lineJoin='round';
+  const st=(n,ro,ri,rot)=>{g.beginPath();for(let i=0;i<n*2;i++){const a=(rot||0)-Math.PI/2+i/(n*2)*TAU,rr=i%2?ri:ro;i?g.lineTo(Math.cos(a)*rr,Math.sin(a)*rr):g.moveTo(Math.cos(a)*rr,Math.sin(a)*rr)}g.closePath()};
+  switch(k){
+  case 0:g.beginPath();g.arc(0,0,r*.28,0,TAU);g.fill();for(let i=0;i<12;i++){const a=i/12*TAU,l=i%2?r*.5:r*.62;g.beginPath();g.moveTo(Math.cos(a)*r*.36,Math.sin(a)*r*.36);g.lineTo(Math.cos(a)*l,Math.sin(a)*l);g.stroke()}break;
+  case 1:g.beginPath();g.arc(0,0,r*.5,0,TAU);g.arc(r*.2,-r*.12,r*.42,0,TAU,true);g.fill('evenodd');break;
+  case 2:st(4,r*.62,r*.14);g.fill();break;
+  case 3:st(8,r*.6,r*.26,Math.PI/8);g.stroke();g.beginPath();g.arc(0,0,r*.12,0,TAU);g.fill();break;
+  case 4:g.beginPath();g.arc(0,0,r*.3,0,TAU);g.fill();g.save();g.rotate(-.45);g.beginPath();g.ellipse(0,0,r*.64,r*.18,0,0,TAU);g.stroke();g.restore();break;
+  case 5:g.beginPath();g.arc(r*.22,-r*.2,r*.2,0,TAU);g.fill();for(let i=-1;i<=1;i++){g.beginPath();g.moveTo(r*.1+i*r*.08,-r*.08+i*r*.08);g.lineTo(-r*.5+i*r*.1,r*.42+i*r*.1);g.stroke()}break;
+  case 6:g.beginPath();g.arc(0,0,r*.44,0,TAU);g.stroke();g.beginPath();g.arc(0,0,r*.3,0,TAU);g.fill();g.fillStyle=INK;g.beginPath();g.arc(r*.1,-r*.05,r*.26,0,TAU);g.fill();break;
+  case 7:{const P=[[-.45,.3],[-.15,-.1],[.2,.05],[.45,-.38],[.05,.45]];g.lineWidth=Math.max(1,r*.04);g.beginPath();g.moveTo(P[0][0]*r,P[0][1]*r);for(const q of P.slice(1,4))g.lineTo(q[0]*r,q[1]*r);g.moveTo(P[2][0]*r,P[2][1]*r);g.lineTo(P[4][0]*r,P[4][1]*r);g.stroke();for(const q of P){st(4,r*.13,r*.04);g.save();g.translate(q[0]*r,q[1]*r);st(4,r*.13,r*.04);g.fill();g.restore()}break}}
+}
+function drawGemTo(g,t,r){
+  const c=tint(t),mk=(t-1)%8,lvl=Math.floor((t-1)/8);
+  g.save();
+  // shadow
+  g.fillStyle='rgba(5,9,20,.45)';g.beginPath();g.arc(r*.06,r*.1,r*1.02,0,TAU);g.fill();
+  // notched rim for higher cycles
+  if(lvl>=1){const n=lvl>=2?16:12;g.fillStyle=GOLD;g.beginPath();for(let i=0;i<n*2;i++){const a=i/(n*2)*TAU,rr=i%2?r*1.02:r*1.14;i?g.lineTo(Math.cos(a)*rr,Math.sin(a)*rr):g.moveTo(Math.cos(a)*rr,Math.sin(a)*rr)}g.closePath();g.fill();g.strokeStyle=INK;g.lineWidth=1;g.stroke()}
+  g.fillStyle=GOLD;g.beginPath();g.arc(0,0,r,0,TAU);g.fill();
+  g.fillStyle=shade(c,.55);g.beginPath();g.arc(0,0,r*.86,0,TAU);g.fill();
+  g.fillStyle=c;g.beginPath();g.arc(-r*.05,-r*.06,r*.8,0,TAU);g.fill();
+  // engraved hatching on the shadow side
+  g.save();g.beginPath();g.arc(0,0,r*.86,0,TAU);g.clip();g.strokeStyle=shade(c,.45);g.lineWidth=Math.max(1,r*.035);
+  for(let k=-r;k<r*2;k+=r*.14){g.beginPath();g.moveTo(k,r);g.lineTo(k+r,0);g.stroke()}
+  g.fillStyle=c;g.beginPath();g.arc(-r*.16,-r*.18,r*.62,0,TAU);g.fill();g.restore();
+  // ticks
+  g.strokeStyle=INK;g.lineWidth=Math.max(1,r*.03);const nt=lvl>=2?36:24;for(let i=0;i<nt;i++){const a=i/nt*TAU,l=i%(nt/4)===0?.8:.9;g.beginPath();g.moveTo(Math.cos(a)*r*l,Math.sin(a)*r*l);g.lineTo(Math.cos(a)*r*.97,Math.sin(a)*r*.97);g.stroke()}
+  g.strokeStyle=GOLD2;g.lineWidth=Math.max(1,r*.035);g.beginPath();g.arc(0,0,r*.72,0,TAU);g.stroke();
+  motif(g,mk,r);
+  if(lvl>=2){g.strokeStyle=GOLD2;g.lineWidth=Math.max(1,r*.03);g.setLineDash&&g.setLineDash([r*.06,r*.08]);g.beginPath();g.arc(0,0,r*.66,0,TAU);g.stroke();g.setLineDash&&g.setLineDash([])}
+  g.restore()}
+function gemSprite(t,size){const key=t+'_'+size;if(spr[key])return spr[key];const c=document.createElement('canvas'),s=Math.ceil(size*DPR);c.width=c.height=s;const g=c.getContext('2d');g.scale(DPR,DPR);g.translate(size/2,size/2);drawGemTo(g,t,size*.3);return spr[key]=c}
+// ---------- state
+let fx=[],coinsFly=[],pops=[],rings=[],stars=[],drag=null,cursor={i:0,on:false,held:-1},anim={};
+let autoT=0,amT=0,incT=0,rushT=0,meteor=null,meteorT=rand(45,80),saveT=0,shown={coins:S.coins},time=0,shakeT=0;
+for(let i=0;i<90;i++)stars.push({x:Math.random(),y:Math.random(),s:Math.random()*1.6+.3,tw:Math.random()*TAU});
+function cellXY(i){const c=i%COLS,r=Math.floor(i/COLS);return[L.x0+c*L.cell+L.cell/2,L.y0+r*L.cell+L.cell/2]}
+function cellAt(x,y){const c=Math.floor((x-L.x0)/L.cell),r=Math.floor((y-L.y0)/L.cell);if(c<0||c>=COLS||r<0||r>=rows())return-1;return r*COLS+c}
+function emptyCell(){const e=[];for(let i=0;i<cells();i++)if(!S.board[i]&&!(drag&&drag.from===i))e.push(i);return e.length?e[Math.floor(Math.random()*e.length)]:-1}
+function burst(x,y,h,n,sp,size){for(let i=0;i<n;i++){const a=Math.random()*TAU,s=sp*(.2+Math.random());fx.push({x,y,vx:Math.cos(a)*s,vy:Math.sin(a)*s,life:rand(.4,.9),max:.9,h,size:size||rand(2,4.5)})}}
+function addGem(t,i,fromX,fromY){S.board[i]=t;anim[i]={t:0,fromX,fromY};if(t>S.best){S.best=t}if(t>S.disc){S.disc=t;discover(t)}}
+function summon(free){
+  const i=emptyCell();if(i<0){if(!free){SFX.err();flashMsg('Forge is full! Merge some gems.')}return false}
+  if(!free){const c=summonCost();if(S.coins<c){SFX.err();flashMsg('Not enough coins');return false}S.coins-=c;S.summons++}
+  let t=1+S.up.tier;if(Math.random()<S.up.lucky*.06)t++;if(!free)misTick('summon');
+  const[bx,by]=[VW/2,VH-60];addGem(t,i,bx,by);SFX.summon();const[x,y]=cellXY(i);burst(x,y,hue(t),10,160);return true}
+function merge(a,b){// a dragged onto b, same tier
+  const t=S.board[b]+1;S.board[a]=0;if(t>MAXT){S.board[b]=MAXT;return}
+  addGem(t,b);anim[b]={t:0,merge:true};const[x,y]=cellXY(b);misTick('merge');misTick('tier',t);rays.push({x,y,h:hue(t),life:1,n:8+Math.min(10,t)});
+  burst(x,y,hue(t),22+t,260+t*10);rings.push({x,y,r:L.cell*.2,max:L.cell*(1+t*.05),h:hue(t),life:1});SFX.merge(t);
+  if(t>=8)shakeT=.15+t*.01;
+  pops.push({x,y:y-L.cell*.4,s:NAMES[t-1],h:hue(t),life:1.2,big:true});
+}
+function autoMerge(){const seen={};for(let i=0;i<cells();i++){const t=S.board[i];if(!t||t>=MAXT||(drag&&drag.from===i))continue;if(seen[t]!==undefined){merge(seen[t],i);return true}seen[t]=i}return false}
+// ---------- forge missions
+const MIS=[
+ {k:'merge',t:n=>'Forge '+n+' merges',g:d=>8+d*4},
+ {k:'summon',t:n=>'Summon '+n+' gems',g:d=>10+d*5},
+ {k:'tap',t:n=>'Tap gems '+n+' times',g:d=>15+d*3},
+ {k:'tier',t:n=>'Forge a '+NAMES[Math.min(MAXT,n)-1]+' gem',g:()=>Math.min(MAXT,S.best+1)},
+ {k:'meteor',t:()=>'Catch a star meteor',g:()=>1}];
+function newMission(){const d=S.mDone||0;let m;do{m=MIS[Math.floor(Math.random()*MIS.length)]}while(S.mis&&m.k===S.mis.k||(m.k==='meteor'&&d<2)||(m.k==='tier'&&S.best>=MAXT));S.mis={k:m.k,goal:m.g(d),p:0}}
+function misText(){const m=S.mis;if(!m)return'';const D=MIS.find(x=>x.k===m.k);return D.t(m.goal)}
+function misReward(){return Math.max(40,Math.ceil(incomePerSec()*60+summonCost()*2))}
+let misFlash=0;
+function misTick(k,v){const m=S.mis;if(!m||m.k!==k)return;if(k==='tier')m.p=Math.max(m.p,v);else m.p+=v||1;
+  if(m.p>=m.goal){S.mDone=(S.mDone||0)+1;const c=misReward();S.coins+=c;S.total+=c;let msg='Mission done! +'+fmt(c)+' coins';if(S.mDone%5===0){S.stardust++;msg+=' and +1 stardust'}flashMsg(msg);SFX.rush&&SFX.rush();misFlash=1.2;
+    burst(VW/2,118,45,40,320);rays.push({x:VW/2,y:118,h:45,life:1,n:12});newMission()}}
+let rays=[];
+function flashMsg(s){pops.push({x:VW/2,y:L.y0+L.h/2,s,h:0,life:1.4,msg:true})}
+function discover(t){if(t<3)return;const c=document.createElement('canvas');c.width=c.height=Math.ceil(120*DPR);c.style.cssText='width:120px;height:120px;position:static;display:block;margin:0 auto';const g=c.getContext('2d');g.scale(DPR,DPR);g.translate(60,60);drawGemTo(g,t,38);
+  queueMsg({art:c,t:'New gem: '+NAMES[t-1]+'!',b:'Tier '+t+'. Each one earns '+fmt(gemInc(t))+' coins per second (before boosts).'+(t===10?' You can now Ascend for Stardust.':''),fan:true})}
+let msgQ=[];function queueMsg(m){msgQ.push(m);if(msgQ.length===1)showMsg()}
+function showMsg(){const m=msgQ[0];if(!m)return;$('msgArt').innerHTML='';if(m.art)$('msgArt').appendChild(m.art);$('msgT').textContent=m.t;$('msgB').textContent=m.b;$('msgOk').textContent=m.ok||'Nice!';open('mMsg');if(m.fan)SFX.disc()}
+$('msgOk').onclick=()=>{close('mMsg');msgQ.shift();if(msgQ.length)setTimeout(showMsg,200)};
+// ---------- modals
+let modalOpen=null;
+function open(id){$(id).classList.remove('hidden');modalOpen=id;audioInit()}
+function close(id){$(id).classList.add('hidden');modalOpen=null;for(const m of['mUp','mCodex','mAsc','mMsg','mStart'])if(!$(m).classList.contains('hidden'))modalOpen=m}
+document.querySelectorAll('[data-close]').forEach(b=>b.addEventListener('click',()=>close(b.getAttribute('data-close'))));
+['mUp','mCodex','mAsc'].forEach(id=>$(id).addEventListener('click',e=>{if(e.target===$(id))close(id)}));
+function renderUps(){$('uCoins').textContent=fmt(S.coins);const box=$('upList');box.innerHTML='';
+  UPS.forEach(u=>{const l=S.up[u.k],max=l>=u.max,c=u.cost(l);const row=document.createElement('div');row.className='up';
+    row.innerHTML='<div class="ic">'+ICO[u.ic]+'</div><div class="tx"><b>'+u.name+' <small>Lv '+l+'</small></b><small>'+(max?'Maxed out':u.d(l))+'</small></div>';
+    const b=document.createElement('button');b.textContent=max?'MAX':fmt(c);b.disabled=max||S.coins<c;
+    b.addEventListener('click',()=>{const cc=u.cost(S.up[u.k]);if(S.coins>=cc&&S.up[u.k]<u.max){S.coins-=cc;S.up[u.k]++;if(u.k==='rows')layout();if(u.k==='tier')S.summons=Math.floor(S.summons/2);SFX.summon();renderUps();persist()}});
+    row.appendChild(b);box.appendChild(row)})}
+function renderCodex(){const g=$('cxGrid');g.innerHTML='';$('cxNote').textContent='Discovered '+S.disc+' of '+MAXT+'. Merge two matching gems to find the next.';
+  for(let t=1;t<=MAXT;t++){const d=document.createElement('div');d.className='cx'+(t>S.disc?' lock':'');
+    if(t<=S.disc){const c=document.createElement('canvas');c.width=c.height=Math.ceil(64*DPR);const gg=c.getContext('2d');gg.scale(DPR,DPR);gg.translate(32,32);drawGemTo(gg,t,20);d.appendChild(c)}else{const q=document.createElement('div');q.className='q';q.innerHTML='<i></i>';d.appendChild(q)}
+    const n=document.createElement('div');n.textContent=t<=S.disc?NAMES[t-1]:'Tier '+t;d.appendChild(n);g.appendChild(d)}}
+const dustFor=()=>S.best>=10?Math.floor(2*Math.pow(1.5,S.best-10)):0;
+function renderAsc(){const d=dustFor();
+  $('ascTxt').innerHTML=S.best<10?'Forge a <b>'+NAMES[9]+'</b> gem (tier 10) to unlock Ascension. Your best so far is '+NAMES[S.best-1]+' (tier '+S.best+').':
+    'Reset your coins, gems and upgrades to gain <span class="dust">'+d+' Stardust</span>. Each Stardust adds +12% income forever. You have <span class="dust">'+S.stardust+'</span> now.';
+  $('bDoAsc').disabled=S.best<10}
+$('bDoAsc').onclick=()=>{if(S.best<10)return;const d=dustFor();const keep={mDone:S.mDone||0,stardust:S.stardust+d,asc:S.asc+1,disc:S.disc,muted:S.muted,started:true,total:S.total};S=Object.assign(fresh(),keep);S.coins=8+S.stardust*5;
+  layout();close('mAsc');SFX.asc();shakeT=.5;for(let i=0;i<4;i++)rings.push({x:VW/2,y:VH/2,r:i*40,max:Math.max(VW,VH),h:200,life:1});burst(VW/2,VH/2,50,120,600);persist();
+  queueMsg({t:'Ascended!',b:'You gained '+d+' Stardust. Income is now x'+(1+.12*S.stardust).toFixed(2)+' forever.',ok:'Forge on'})};
+$('bUp').onclick=()=>{renderUps();open('mUp')};$('bCodex').onclick=()=>{renderCodex();open('mCodex')};$('bAsc').onclick=()=>{renderAsc();open('mAsc')};
+$('bSnd').onclick=()=>{audioInit();setMute(!S.muted)};
+$('summon').onclick=()=>{audioInit();summon(false)};
+$('bStart').onclick=()=>{audioInit();S.started=true;close('mStart');if(!S.board.some(x=>x)){summon(true);summon(true)}offline();persist()};
+// ---------- offline
+function offline(){const gap=(Date.now()-S.last)/1000;if(gap<60||!S.board.some(x=>x))return;const secs=Math.min(gap,4*3600);const inc=incomePerSec();const earn=inc*secs*.5;if(earn<1)return;S.coins+=earn;S.total+=earn;
+  queueMsg({t:'Welcome back!',b:'Your forge earned '+fmt(earn)+' coins while you were away ('+Math.round(secs/60)+' min at half speed).',ok:'Collect'})}
+// ---------- input
+cv.addEventListener('pointerdown',e=>{audioInit();if(modalOpen)return;const x=e.clientX,y=e.clientY;
+  if(meteor&&Math.hypot(x-meteor.x,y-meteor.y)<46){meteor=null;rushT=30;SFX.rush();misTick('meteor');burst(x,y,45,60,500);flashMsg('STAR RUSH! x3 income for 30s');return}
+  const i=cellAt(x,y);if(i<0||!S.board[i])return;drag={from:i,t:S.board[i],x,y,id:e.pointerId,moved:false,sx:x,sy:y};cursor.on=false;SFX.pick();try{cv.setPointerCapture(e.pointerId)}catch(_){}});
+cv.addEventListener('pointermove',e=>{if(drag&&e.pointerId===drag.id){drag.x=e.clientX;drag.y=e.clientY;if(Math.hypot(drag.x-drag.sx,drag.y-drag.sy)>8)drag.moved=true}});
+function dropAt(from,to){
+  if(to<0||to===from){return false}
+  const a=S.board[from],b=S.board[to];
+  if(!b){S.board[to]=a;S.board[from]=0;anim[to]={t:.6};SFX.drop()}
+  else if(b===a&&a<MAXT){merge(from,to)}
+  else{S.board[to]=a;S.board[from]=b;anim[to]={t:.6};anim[from]={t:.6};SFX.drop()}
+  return true}
+cv.addEventListener('pointerup',e=>{if(!drag||e.pointerId!==drag.id)return;const d=drag;drag=null;const to=cellAt(e.clientX,e.clientY);
+  if(!d.moved||to===d.from){tapGem(d.from);return}dropAt(d.from,to)});
+cv.addEventListener('pointercancel',()=>{drag=null});
+function tapGem(i){const t=S.board[i];if(!t)return;misTick('tap');const v=gemInc(t)*mult();S.coins+=v;S.total+=v;const[x,y]=cellXY(i);anim[i]={t:.5,tap:true};pops.push({x,y:y-L.cell*.3,s:'+'+fmt(v),h:50,life:.9});burst(x,y,hue(t),6,120);SFX.coin()}
+window.addEventListener('keydown',e=>{audioInit();
+  if(e.code==='Escape'){if(modalOpen&&modalOpen!=='mStart'&&modalOpen!=='mMsg')close(modalOpen);return}
+  if(modalOpen){if((e.code==='Enter'||e.code==='Space')&&modalOpen==='mStart'){$('bStart').click();e.preventDefault()}else if((e.code==='Enter'||e.code==='Space')&&modalOpen==='mMsg'){$('msgOk').click();e.preventDefault()}return}
+  const R=rows();let c=cursor.i%COLS,r=Math.floor(cursor.i/COLS);
+  if(e.code.startsWith('Arrow')){cursor.on=true;if(e.code==='ArrowLeft')c=(c+COLS-1)%COLS;if(e.code==='ArrowRight')c=(c+1)%COLS;if(e.code==='ArrowUp')r=(r+R-1)%R;if(e.code==='ArrowDown')r=(r+1)%R;cursor.i=r*COLS+c;e.preventDefault()}
+  else if(e.code==='Space'||e.code==='Enter'){cursor.on=true;e.preventDefault();
+    if(cursor.held<0){if(S.board[cursor.i]){cursor.held=cursor.i;SFX.pick()}}else{if(cursor.held===cursor.i)tapGem(cursor.i);else dropAt(cursor.held,cursor.i);cursor.held=-1}}
+  else if(e.code==='KeyS')summon(false);else if(e.code==='KeyU'){renderUps();open('mUp')}
+});
+PA.onVis(()=>{if(PA.hidden){persist();if(actx&&actx.state==='running')actx.suspend()}else{if(actx&&S.started)actx.resume();if(S.started)offline()}});
+window.addEventListener('resize',resize);document.addEventListener('contextmenu',e=>e.preventDefault());
+// ---------- update
+function update(dt){
+  time+=dt;
+  if(S.started&&!modalOpen){
+    incT+=dt;if(incT>=.25){const inc=incomePerSec()*incT;S.coins+=inc;S.total+=inc;incT=0}
+    if(S.up.auto){autoT+=dt;if(autoT>=autoInt(S.up.auto)){autoT=0;summon(true)}}
+    if(S.up.amerge){amT+=dt;if(amT>=amInt(S.up.amerge)){amT=0;autoMerge()}}
+    // coin pulses from gems
+    for(let i=0;i<cells();i++){const t=S.board[i];if(!t)continue;const ph=(time*.5+i*.37)%3;if(ph<dt*.5&&coinsFly.length<40){const[x,y]=cellXY(i);coinsFly.push({x,y,t:0,sx:x,sy:y,v:gemInc(t)*mult()*3,h:hue(t)})}}
+    meteorT-=dt;if(meteorT<=0&&!meteor){meteorT=rand(70,120);const fromL=Math.random()<.5;meteor={x:fromL?-40:VW+40,y:rand(110,Math.max(140,VH*.45)),vx:(fromL?1:-1)*rand(110,150),vy:rand(-10,25),life:12}}
+    saveT+=dt;if(saveT>5){saveT=0;persist()}
+  }
+  if(rushT>0)rushT-=dt;if(!S.mis)newMission();if(misFlash>0)misFlash-=dt;
+  for(const r of rays)r.life-=dt*1.2;rays=rays.filter(r=>r.life>0);
+  for(const sh of shoot)sh.t+=dt;shoot=shoot.filter(sh=>sh.t<1.2);if(Math.random()<dt*.12)shoot.push({x:rand(0,VW),y:rand(0,VH*.5),a:rand(.3,.8)*(Math.random()<.5?1:-1),t:0});
+  if(Math.random()<dt*3){const i=Math.floor(Math.random()*cells());if(S.board[i]){const[x,y]=cellXY(i);fx.push({x:x+rand(-.3,.3)*L.cell,y:y+rand(-.3,.3)*L.cell,vx:0,vy:-8,life:.7,max:.7,h:hue(S.board[i]),size:rand(3,6),tw:true})}}
+  if(meteor){meteor.x+=meteor.vx*dt;meteor.y+=meteor.vy*dt;meteor.life-=dt;if(Math.random()<.8)fx.push({x:meteor.x,y:meteor.y,vx:-meteor.vx*.3+rand(-30,30),vy:rand(-30,30),life:.6,max:.6,h:45,size:rand(2,5)});if(meteor.life<=0||meteor.x<-80||meteor.x>VW+80)meteor=null}
+  for(const k in anim){anim[k].t+=dt;if(anim[k].t>1)delete anim[k]}
+  for(const p of fx){p.life-=dt;p.x+=p.vx*dt;p.y+=p.vy*dt;p.vx*=.94;p.vy=p.vy*.94+30*dt}fx=fx.filter(p=>p.life>0);if(fx.length>900)fx.splice(0,fx.length-900);
+  for(const r of rings){r.life-=dt*1.6;r.r+=(r.max-r.r)*dt*5}rings=rings.filter(r=>r.life>0);
+  for(const p of pops){p.life-=dt;p.y-=(p.msg?10:36)*dt}pops=pops.filter(p=>p.life>0);
+  const tx=VW/2-60,ty=40;for(const c of coinsFly){c.t+=dt*1.4;if(c.t>=1){c.done=true;SFX.coin()}}coinsFly=coinsFly.filter(c=>!c.done);
+  shown.coins+=(S.coins-shown.coins)*Math.min(1,dt*10);if(Math.abs(S.coins-shown.coins)<1)shown.coins=S.coins;
+  if(shakeT>0)shakeT-=dt;
+  // buttons state
+  const c=summonCost();$('sCost').textContent='◉ '+fmt(c);$('summon').disabled=S.coins<c;
+  $('bAsc').classList.toggle('glow',S.best>=10);
+  let canUp=false;for(const u of UPS)if(S.up[u.k]<u.max&&S.coins>=u.cost(S.up[u.k]))canUp=true;$('bUp').classList.toggle('glow',canUp);
+}
+// ---------- render
+function rr(x,y,w,h,r){ctx.beginPath();ctx.rect(x,y,w,h)}
+let bgK='',shoot=[],bloomOn=false,slowT=0;
+function makePaper(){const N=256,c=document.createElement('canvas');c.width=c.height=N;const g=c.getContext('2d');
+  for(let i=0;i<2600;i++){g.fillStyle=Math.random()<.5?'rgba(255,240,210,.035)':'rgba(0,0,0,.07)';g.fillRect(Math.random()*N,Math.random()*N,rand(1,2.5),rand(1,2.5))}
+  for(let i=0;i<30;i++){g.strokeStyle='rgba(255,240,210,.025)';g.lineWidth=1;g.beginPath();const y=Math.random()*N;g.moveTo(0,y);g.lineTo(N,y+rand(-6,6));g.stroke()}return c}
+let CONS=[];function makeCons(){CONS=[];for(let k=0;k<7;k++){const cx=Math.random(),cy=Math.random(),n=3+Math.floor(Math.random()*4),pts=[];let x=cx,y=cy;for(let i=0;i<n;i++){pts.push([x,y]);x+=rand(-.09,.09);y+=rand(-.07,.07)}CONS.push(pts)}}
+makeCons();
+const BG={paper:makePaper()};
+function star4(x,y,r){ctx.beginPath();ctx.moveTo(x,y-r);ctx.lineTo(x+r*.25,y-r*.25);ctx.lineTo(x+r,y);ctx.lineTo(x+r*.25,y+r*.25);ctx.lineTo(x,y+r);ctx.lineTo(x-r*.25,y+r*.25);ctx.lineTo(x-r,y);ctx.lineTo(x-r*.25,y-r*.25);ctx.closePath();ctx.fill()}
+function frameBox(x,y,w,h,fill){ctx.fillStyle=fill||'#17244a';ctx.fillRect(x,y,w,h);ctx.strokeStyle=GOLD;ctx.lineWidth=2;ctx.strokeRect(x+.5,y+.5,w-1,h-1);ctx.lineWidth=1;ctx.strokeRect(x+5.5,y+5.5,w-11,h-11);
+  ctx.fillStyle=GOLD;for(const[cx,cy]of[[x,y],[x+w,y],[x,y+h],[x+w,y+h]]){ctx.save();ctx.translate(cx,cy);ctx.rotate(Math.PI/4);ctx.fillRect(-4,-4,8,8);ctx.restore()}}
+function sText(s,x,y,size,col,weight,align){ctx.font=(weight||'700')+' '+size+'px '+SERIF;ctx.textAlign=align||'center';ctx.textBaseline='middle';ctx.fillStyle='rgba(8,12,26,.85)';ctx.fillText(s,x+1,y+1.5);ctx.fillStyle=col;ctx.fillText(s,x,y)}
+function render(){
+  ctx.setTransform(DPR,0,0,DPR,0,0);ctx.globalCompositeOperation='source-over';ctx.globalAlpha=1;
+  ctx.fillStyle=INK;ctx.fillRect(0,0,VW,VH);
+  // astrolabe chart behind everything
+  {const cx=VW/2,cy=L.y0+L.h/2,R0=Math.max(VW,VH)*.75,rot=time*.01;ctx.save();ctx.translate(cx,cy);ctx.rotate(rot);ctx.strokeStyle='rgba(216,178,92,.13)';ctx.lineWidth=1;
+   for(let r=60;r<R0;r+=70){ctx.beginPath();ctx.arc(0,0,r,0,TAU);ctx.stroke()}
+   for(let i=0;i<24;i++){const a=i/24*TAU;ctx.beginPath();ctx.moveTo(Math.cos(a)*60,Math.sin(a)*60);ctx.lineTo(Math.cos(a)*R0,Math.sin(a)*R0);ctx.stroke()}
+   ctx.strokeStyle='rgba(216,178,92,.2)';ctx.beginPath();ctx.ellipse(0,0,R0*.55,R0*.32,.35,0,TAU);ctx.stroke();
+   ctx.fillStyle='rgba(216,178,92,.22)';for(let i=0;i<72;i++){const a=i/72*TAU;ctx.fillRect(Math.cos(a)*270-1,Math.sin(a)*270-1,2,i%6?2:5)}
+   ctx.restore()}
+  {const T=256;for(let x=0;x<VW;x+=T)for(let y=0;y<VH;y+=T)ctx.drawImage(BG.paper,x,y,T,T)}
+  // constellations + stars
+  ctx.strokeStyle='rgba(239,228,198,.18)';ctx.lineWidth=1;for(const C of CONS){ctx.beginPath();C.forEach((q,i)=>i?ctx.lineTo(q[0]*VW,q[1]*VH):ctx.moveTo(q[0]*VW,q[1]*VH));ctx.stroke();ctx.fillStyle=CREAM;for(const q of C)star4(q[0]*VW,q[1]*VH,3)}
+  for(const s of stars){const tw=.55+.45*Math.sin(time*.8+s.tw);const x=s.x*VW,y=s.y*VH;ctx.fillStyle='rgba(239,228,198,'+(.35+.4*tw)+')';if(s.s>1.6)star4(x,y,2.5+tw*1.5);else ctx.fillRect(Math.round(x),Math.round(y),1.5,1.5)}
+  ctx.strokeStyle=GOLD2;ctx.lineWidth=1.2;for(const sh of shoot){const p=sh.t/1.2,x=sh.x+sh.a*p*500,y=sh.y+p*220;ctx.globalAlpha=1-p;ctx.setLineDash&&ctx.setLineDash([2,4]);ctx.beginPath();ctx.moveTo(x,y);ctx.lineTo(x-sh.a*90,y-40);ctx.stroke();ctx.setLineDash&&ctx.setLineDash([]);ctx.fillStyle=GOLD2;star4(x,y,4)}ctx.globalAlpha=1;
+  let sx=0,sy=0;if(shakeT>0){sx=rand(-4,4);sy=rand(-4,4)}ctx.translate(sx,sy);
+  // board plate
+  {const m=14;frameBox(L.x0-m,L.y0-m,L.w+m*2,L.h+m*2,'#152147');
+   if(rushT>0){ctx.strokeStyle=GOLD2;ctx.lineWidth=2;ctx.setLineDash&&ctx.setLineDash([6,6]);ctx.lineDashOffset=-time*30;ctx.strokeRect(L.x0-m-8,L.y0-m-8,L.w+m*2+16,L.h+m*2+16);ctx.setLineDash&&ctx.setLineDash([])}}
+  for(let i=0;i<cells();i++){const[x,y]=cellXY(i);const r=L.cell*.4;
+    ctx.fillStyle='#111b3a';ctx.beginPath();ctx.arc(x,y,r,0,TAU);ctx.fill();ctx.strokeStyle='rgba(216,178,92,.45)';ctx.lineWidth=1;ctx.stroke();
+    ctx.strokeStyle='rgba(216,178,92,.18)';ctx.beginPath();ctx.arc(x,y,r*.78,0,TAU);ctx.stroke();
+    let hl=null,lw=2;
+    if(drag&&drag.moved){const h=cellAt(drag.x,drag.y);if(h===i&&i!==drag.from)hl=S.board[i]===drag.t?GOLD2:'rgba(239,228,198,.5)',lw=3;else if(S.board[i]===drag.t&&i!==drag.from&&Math.floor(time*4)%2)hl=GOLD}
+    if(cursor.on&&cursor.i===i)hl='#bcd7e6',lw=3;if(cursor.held===i)hl=GOLD2,lw=3;
+    if(hl){ctx.strokeStyle=hl;ctx.lineWidth=lw;ctx.beginPath();ctx.arc(x,y,r+4,0,TAU);ctx.stroke()}}
+  // gems
+  const gs=L.cell;
+  for(let i=0;i<cells();i++){const t=S.board[i];if(!t||(drag&&drag.moved&&drag.from===i))continue;let[x,y]=cellXY(i);let sc=1;const a=anim[i];
+    if(a){if(a.fromX!==undefined){const p=Math.min(1,a.t*3),e=1-Math.pow(1-p,3);x=a.fromX+(x-a.fromX)*e;y=a.fromY+(y-a.fromY)*e-Math.sin(p*Math.PI)*60;sc*=.5+.5*e}
+      else if(a.merge){const p=a.t;sc*=1+Math.sin(Math.min(1,p*2.5)*Math.PI)*.3}else if(a.tap){sc*=1+Math.sin(Math.min(1,(a.t-.5)*4)*Math.PI)*.12}}
+    const sp=gemSprite(t,gs),s=gs*sc;ctx.save();ctx.translate(x,y);if(t>=9)ctx.rotate(Math.sin(time*.6+i)*.06);ctx.drawImage(sp,-s/2,-s/2,s,s);ctx.restore();
+    if(t>=9){const m=t>=17?3:t>=13?2:1;ctx.strokeStyle='rgba(242,220,155,.35)';ctx.lineWidth=1;ctx.beginPath();ctx.ellipse(x,y,gs*.44,gs*.16,0,0,TAU);ctx.stroke();for(let k=0;k<m;k++){const a2=time*(.9+k*.3)+i+k*TAU/m;ctx.fillStyle=GOLD2;ctx.beginPath();ctx.arc(x+Math.cos(a2)*gs*.44,y+Math.sin(a2)*gs*.16,2.6,0,TAU);ctx.fill()}}
+    // roman numeral plaque
+    const rn=roman(t),fs=Math.max(9,gs*.12);ctx.font='700 '+fs+'px '+SERIF;const tw=ctx.measureText(rn).width+8,px=x+gs*.3-tw/2,py=y+gs*.33-fs*.6;ctx.fillStyle=INK;ctx.fillRect(px,py,tw,fs*1.2);ctx.strokeStyle=GOLD;ctx.lineWidth=1;ctx.strokeRect(px+.5,py+.5,tw-1,fs*1.2-1);ctx.fillStyle=GOLD2;ctx.textAlign='center';ctx.textBaseline='middle';ctx.fillText(rn,x+gs*.3,py+fs*.62)}
+  for(const r of rings){ctx.strokeStyle=GOLD2;ctx.globalAlpha=Math.max(0,r.life);ctx.lineWidth=1.5;ctx.beginPath();ctx.arc(r.x,r.y,r.r,0,TAU);ctx.stroke();ctx.lineWidth=1;ctx.setLineDash&&ctx.setLineDash([3,5]);ctx.beginPath();ctx.arc(r.x,r.y,r.r*.82,0,TAU);ctx.stroke();ctx.setLineDash&&ctx.setLineDash([])}
+  ctx.globalAlpha=1;
+  for(const r of rays){ctx.save();ctx.translate(r.x,r.y);ctx.rotate(time*.3);const len=L.cell*(.9+(1-r.life)*1.2);ctx.strokeStyle=GOLD2;ctx.globalAlpha=Math.max(0,r.life);ctx.lineWidth=1.2;for(let k=0;k<r.n;k++){ctx.rotate(TAU/r.n);ctx.beginPath();ctx.moveTo(L.cell*.42,0);ctx.lineTo(len*(k%2?.8:1),0);ctx.stroke()}ctx.restore()}
+  ctx.globalAlpha=1;
+  for(const p of fx){const a=Math.max(0,p.life/p.max);ctx.globalAlpha=a;ctx.fillStyle=(p.h|0)%3===0?CREAM:GOLD2;if(p.tw||p.size>3)star4(p.x,p.y,Math.max(1.5,p.size*1.3*a+1));else ctx.fillRect(p.x-1,p.y-1,2,2)}
+  ctx.globalAlpha=1;
+  const tx=VW/2-108,ty=46;
+  for(const c of coinsFly){const t=c.t,e=t*t;const mx=(c.sx+tx)/2+(c.sx<tx?-60:60),my=Math.min(c.sy,ty)-40;const x=(1-e)*(1-e)*c.sx+2*(1-e)*e*mx+e*e*tx,y=(1-e)*(1-e)*c.sy+2*(1-e)*e*my+e*e*ty;
+    ctx.fillStyle='#8a6a2a';ctx.beginPath();ctx.arc(x,y+1,4.5,0,TAU);ctx.fill();ctx.fillStyle=GOLD;ctx.beginPath();ctx.arc(x,y,4.5,0,TAU);ctx.fill();ctx.fillStyle=GOLD2;ctx.fillRect(x-1.5,y-2.5,1.5,1.5)}
+  if(meteor){const m=meteor;ctx.save();ctx.translate(m.x,m.y);const ang=Math.atan2(m.vy,m.vx);ctx.rotate(ang);ctx.strokeStyle=GOLD2;ctx.lineWidth=1.4;for(let k=-2;k<=2;k++){ctx.beginPath();ctx.moveTo(-10,k*4);ctx.lineTo(-70+Math.abs(k)*12,k*7);ctx.stroke()}
+    ctx.fillStyle=GOLD;ctx.beginPath();ctx.arc(0,0,11,0,TAU);ctx.fill();ctx.strokeStyle=INK;ctx.lineWidth=1.5;ctx.stroke();ctx.rotate(-ang+time*2);ctx.fillStyle=INK;star4(0,0,7);ctx.restore();
+    sText('Tap the comet',m.x,m.y+30,13,GOLD2,'700')}
+  if(drag&&drag.moved){const sp=gemSprite(drag.t,gs),s=gs*1.12;ctx.drawImage(sp,drag.x-s/2,drag.y-s/2-10,s,s)}
+  for(const p of pops){ctx.globalAlpha=Math.min(1,p.life*2);sText(p.s,p.x,p.y,p.msg?20:p.big?21:15,p.msg?CREAM:p.big?GOLD2:'#e7c779',p.big||p.msg?'700':'700')}
+  ctx.globalAlpha=1;
+  ctx.setTransform(DPR,0,0,DPR,0,0);
+  // HUD plaque
+  {const w=Math.min(320,VW-24),x=VW/2-w/2,y=12,h=78;frameBox(x,y,w,h,'#17244a');
+   ctx.save();ctx.translate(x+40,y+38);ctx.fillStyle='#8a6a2a';ctx.beginPath();ctx.arc(0,2,15,0,TAU);ctx.fill();ctx.fillStyle=GOLD;ctx.beginPath();ctx.arc(0,0,15,0,TAU);ctx.fill();ctx.fillStyle=INK;star4(0,0,8);ctx.restore();
+   ctx.textAlign='left';ctx.textBaseline='middle';ctx.font='700 30px '+SERIF;ctx.fillStyle=CREAM;ctx.fillText(fmt(shown.coins),x+66,y+32);
+   ctx.font='italic 400 13px '+SERIF;ctx.fillStyle='#b9b3a0';ctx.fillText(fmt(incomePerSec())+' coins a second'+(rushT>0?'   Comet rush x3, '+Math.ceil(rushT)+'s':''),x+66,y+58);
+   if(S.stardust){ctx.textAlign='right';ctx.font='700 13px '+SERIF;ctx.fillStyle='#bcd7e6';ctx.fillText(S.stardust+' stardust',x+w-14,y+20)}}
+  if(S.mis&&S.started){const m=S.mis,w=Math.min(320,VW-24),x=VW/2-w/2,y=98,h=30;
+    ctx.fillStyle=misFlash>0?'#3a4a2a':'#17244a';ctx.beginPath();ctx.moveTo(x-10,y);ctx.lineTo(x+w+10,y);ctx.lineTo(x+w,y+h/2);ctx.lineTo(x+w+10,y+h);ctx.lineTo(x-10,y+h);ctx.lineTo(x,y+h/2);ctx.closePath();ctx.fill();ctx.strokeStyle=GOLD;ctx.lineWidth=1;ctx.stroke();
+    const pr=Math.min(1,m.p/m.goal);ctx.fillStyle='rgba(216,178,92,.28)';ctx.fillRect(x+2,y+3,(w-4)*pr,h-6);
+    ctx.fillStyle=GOLD2;star4(x+14,y+h/2,6);ctx.textAlign='left';ctx.textBaseline='middle';ctx.font='italic 600 13px '+SERIF;ctx.fillStyle=CREAM;ctx.fillText(misText(),x+28,y+h/2+1);
+    ctx.textAlign='right';ctx.font='700 12px '+SERIF;ctx.fillStyle=GOLD2;ctx.fillText(m.k==='tier'?'':Math.min(m.p,m.goal)+'/'+m.goal,x+w-12,y+h/2+1)}
+}
+// ---------- loop
+let last=performance.now();
+function loop(now){let dt=(now-last)/1000;last=now;if(!(dt>0))dt=0;dt=Math.min(dt,.1);budget=5;update(dt);pad(dt);render();requestAnimationFrame(loop)}
+resize();setMute(S.muted);
+if(S.started){$('bStart').textContent='CONTINUE'}
+requestAnimationFrame(loop);
+
+});
+</script>
+</body>
+</html>
